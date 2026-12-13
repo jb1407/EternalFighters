@@ -159,12 +159,8 @@ int main()
     player2.SetActualWeapon(Weapon1);
 
     Combat p1Combat(&player1, 0, 0, false, 0.0f, false, 0);
-    p1Combat.SetPositionPointers(&PlayerPosition, &PlayerOffSet1, &PlayerOffSet2);
-    p1Combat.SetControls(CombatControls{KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_U, KEY_I, KEY_O});
-
     Combat p2Combat(&player2, 0, 0, true, 0.0f, false, 0);
-    p2Combat.SetPositionPointers(&Player2Position, &Player2OffSet1, &Player2OffSet2);
-    p2Combat.SetControls(CombatControls{KEY_W, KEY_S, KEY_A, KEY_D, KEY_F, KEY_G, KEY_H});
+    p2Combat.SetIsPlayer2(true);
 
     // 3. Instancia separada para Enemigo / Bot (modo 1P vs Bot), sin placement-new en reinicios
     EnemyAI enemyAI(rivalStartX, rivalStartY, assetManager, Difficulty::MEDIUM);
@@ -227,6 +223,22 @@ int main()
     bool p2UltimateReady = false;
     float p2Weapon1Timer = 0.0f;
     float p2Weapon2Timer = 0.0f;
+
+    auto stepFighterMove = [](Player& fighter, Combat& combat) {
+        Weapon* activeWeap = GetActiveWeaponPtr(fighter);
+        bool isSpear = (activeWeap != nullptr && activeWeap->GetWeaponName() == "PlasmaPiercer");
+
+        if (combat.GetIsPlayer2())
+        {
+            if (isSpear) combat.UpdateMovePPlayer2();
+            else combat.UpdateMoveNSRPlayer2();
+        }
+        else
+        {
+            if (isSpear) combat.UpdateMovePPlayer1();
+            else combat.UpdateMoveNSRPlayer1();
+        }
+    };
 
     auto resetMatchState = [&]() {
         currentRound = 1;
@@ -295,8 +307,8 @@ int main()
 
         rollRandomPickup();
         weaponPickup.Spawn(screenWidth, screenHeight, {PlayerPosition.x + 57.5f, PlayerPosition.y + 100.0f});
-        p1Combat.UpdateMoveNSRPlayer1();
-        p2Combat.UpdateMoveNSRPlayer1();
+        stepFighterMove(player1, p1Combat);
+        stepFighterMove(player2, p2Combat);
     };
 
     while (!WindowShouldClose())
@@ -653,7 +665,6 @@ int main()
                 {
                     Player2OffSet1 = Player2Position;
                     Player2OffSet2 = Player2Position;
-                    p2Combat.SetFlipX(PlayerPosition.x < Player2Position.x);
                 }
             }
         }
@@ -677,14 +688,14 @@ int main()
                 EquipPickupToPlayer(player2, &p2NeonSwordRed, &p2PlasmaPiercer, weaponPickup.GetType(), equipDuration, p2Weapon1Timer, p2Weapon2Timer);
             }
             else if (!esDosJugadores && !enemyAI.HasFullInventory() &&
-         weaponPickup.TryCollect({enemyAI.GetPosition().x, enemyAI.GetPosition().y, 115.0f, 200.0f}))
-{
-    enemyAI.EquipWeapon(weaponPickup.GetType(), equipDuration);
-}
+                     weaponPickup.TryCollect({enemyAI.GetPosition().x, enemyAI.GetPosition().y, 115.0f, 200.0f}))
+            {
+                enemyAI.EquipWeapon(weaponPickup.GetType(), equipDuration);
+            }
 
             bool isP1Stunned = (p1HitStunTimer > 0.0f || p1KnockbackTimer > 0.0f);
             if (isP1Stunned) p1Combat.RenderStunnedPose();
-            else p1Combat.UpdateMoveNSRPlayer1();
+            else stepFighterMove(player1, p1Combat);
 
             Vector2 p1Center = {PlayerPosition.x + 57.5f, PlayerPosition.y + 100.0f};
 
@@ -692,7 +703,7 @@ int main()
             {
                 bool isP2Stunned = (p2HitStunTimer > 0.0f || p2KnockbackTimer > 0.0f);
                 if (isP2Stunned) p2Combat.RenderStunnedPose();
-                else p2Combat.UpdateMoveNSRPlayer1();
+                else stepFighterMove(player2, p2Combat);
 
                 float p1DepthY = PlayerPosition.y + 200.0f;
                 float p2DepthY = Player2Position.y + 200.0f;
@@ -712,7 +723,8 @@ int main()
                     bool p1HitConnected = false;
                     bool p1HitWasPunch = false;
                     float p1GainedEnergy = 0.0f;
-                    p1Combat.UpdatePlayerHitboxes(dt, p2Combat.GetPlayerHurtbox().GetRect(), [&](float dmg, float energyGain) {
+                    p1Combat.UpdatePlayerHitboxes(dt, p2Combat.GetPlayerHurtbox().GetRect(), [&](float dmg) {
+                        float energyGain = dmg * 0.5f;
                         if (dmg <= 1.0f) p1HitWasPunch = true;
                         player2.DamageReceived(static_cast<int>(dmg));
                         p1GainedEnergy += energyGain;
@@ -750,7 +762,8 @@ int main()
                     bool p2HitConnected = false;
                     bool p2HitWasPunch = false;
                     float p2GainedEnergy = 0.0f;
-                    p2Combat.UpdatePlayerHitboxes(dt, p1Combat.GetPlayerHurtbox().GetRect(), [&](float dmg, float energyGain) {
+                    p2Combat.UpdatePlayerHitboxes(dt, p1Combat.GetPlayerHurtbox().GetRect(), [&](float dmg) {
+                        float energyGain = dmg * 0.5f;
                         if (dmg <= 1.0f) p2HitWasPunch = true;
                         player1.DamageReceived(static_cast<int>(dmg));
                         p2GainedEnergy += energyGain;
@@ -811,7 +824,8 @@ int main()
                     bool p1HitConnected = false;
                     bool p1HitWasPunch = false;
                     float p1GainedEnergy = 0.0f;
-                    p1Combat.UpdatePlayerHitboxes(dt, botHurtbox, [&](float dmg, float energyGain) {
+                    p1Combat.UpdatePlayerHitboxes(dt, botHurtbox, [&](float dmg) {
+                        float energyGain = dmg * 0.5f;
                         if (dmg <= 1.0f) p1HitWasPunch = true;
                         enemyAI.ApplyHitFrom(p1Center.x, dmg, p1HitWasPunch, playerHitStunDuration);
                         p1GainedEnergy += energyGain;
@@ -1068,7 +1082,7 @@ int main()
                     w1Name,
                     p1Weapon1Timer,
                     w2Name,
-                    p2Weapon2Timer,
+                    p1Weapon2Timer,
                     moveName,
                     player1.GetIsAttack() ? 1 : 0,
                     p1BotHitCount,

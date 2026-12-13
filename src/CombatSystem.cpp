@@ -5,6 +5,21 @@
 
 MoveSetData::MoveSetData() {}
 
+namespace
+{
+    float GetSwordNormal1OffsetY()
+    {
+        // Ajusta este valor positivo hacia abajo o menor hacia arriba según veas en pantalla
+        return static_cast<float>(GetScreenHeight()) * 0.045f; // ~40.5 px en 900p
+    }
+
+    float GetSpearNormal1OffsetY()
+    {
+        // Antes estaba en GetScreenHeight() / 7.3f (~123 px); súbelo reduciendo el factor
+        return static_cast<float>(GetScreenHeight()) * 0.075f; // ~67.5 px en 900p
+    }
+}
+
 MoveSetBase MoveSetData::CharacterMoveSetDefault(AssetManager& AssetManager, Vector2* V1)
 {
     Move* C_Standing = new Move("Standing", AssetManager.Search("C_Standing"), nullptr, nullptr, V1, nullptr, nullptr);
@@ -133,8 +148,18 @@ void Combat::ForceNeutralOnHitStun()
 
     DepthSwapStart = 0;
     DepthSwapEnd = 0;
-    *OffSet1Ptr = *PosPtr;
-    *OffSet2Ptr = *PosPtr;
+    CancelFrame = 0;
+    Rotation = 0.0f;
+    if (IsPlayer2)
+    {
+        Player2OffSet1 = Player2Position;
+        Player2OffSet2 = Player2Position;
+    }
+    else
+    {
+        PlayerOffSet1 = PlayerPosition;
+        PlayerOffSet2 = PlayerPosition;
+    }
 
     IsBackward = false;
     PunchActiveTimer = 0.0f;
@@ -144,10 +169,11 @@ void Combat::ForceNeutralOnHitStun()
     LastSwordMove = nullptr;
     SwordHitApplied = false;
     SwordHitbox.SetActive(false);
+    PiercerHitApplied = false;
 
-    DirBuffer.clear();
-    BufferedNext = nullptr;
-    SpecialCount = 0;
+    Weapon1SpecialsInCombo = 0;
+    Weapon2SpecialsInCombo = 0;
+    CurrentSpecialCounted = false;
 
     P->SetIsAttack(false);
 }
@@ -161,8 +187,17 @@ void Combat::RenderStunnedPose()
 
     DepthSwapStart = 0;
     DepthSwapEnd = 0;
-    *OffSet1Ptr = *PosPtr;
-    *OffSet2Ptr = *PosPtr;
+    Rotation = 0.0f;
+    if (IsPlayer2)
+    {
+        Player2OffSet1 = Player2Position;
+        Player2OffSet2 = Player2Position;
+    }
+    else
+    {
+        PlayerOffSet1 = PlayerPosition;
+        PlayerOffSet2 = PlayerPosition;
+    }
 
     PlayerCombat.SetCurrentMove(standing);
     if (!PlayerCombat.ValidateMove()) return;
@@ -171,14 +206,18 @@ void Combat::RenderStunnedPose()
 
 void Combat::UpdatePlayerHurtbox()
 {
+    Vector2& pos = IsPlayer2 ? Player2Position : PlayerPosition;
     float hurtboxHeight = IsBackward ? 100.0f : 200.0f;
     float hurtboxOffsetY = IsBackward ? 100.0f : 0.0f;
-    PlayerHurtbox = Hitbox(PlayerPosition.x, PlayerPosition.y + hurtboxOffsetY, 115.0f, hurtboxHeight, true);
+    PlayerHurtbox = Hitbox(pos.x, pos.y + hurtboxOffsetY, 115.0f, hurtboxHeight, true);
 }
 
 void Combat::UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, const std::function<void(float)>& onDealDamage)
 {
     if (P == nullptr) return;
+
+    Vector2& pos = IsPlayer2 ? Player2Position : PlayerPosition;
+    KeyboardKey punchKey = IsPlayer2 ? KEY_G : KEY_I;
 
     // 1. Punch temporal
     Move* currentMove = PlayerCombat.GetCurrentMove();
@@ -191,7 +230,7 @@ void Combat::UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, 
         PunchHitbox.SetActive(false);
     }
 
-    if (IsKeyPressed(KEY_I) && (currentMove == nullptr || currentMove == basePunch))
+    if (IsKeyPressed(punchKey) && (currentMove == nullptr || currentMove == basePunch))
     {
         PunchActiveTimer = 0.22f;
         PunchHitApplied = false;
@@ -209,9 +248,9 @@ void Combat::UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, 
     if (punchWindowActive)
     {
         float hitX = FlipX
-                         ? (PlayerPosition.x - PunchHitbox.GetRect().width - 5.0f)
-                         : (PlayerPosition.x + 115.0f + 5.0f);
-        float hitY = PlayerPosition.y + 100.0f;
+                         ? (pos.x - PunchHitbox.GetRect().width - 5.0f)
+                         : (pos.x + 115.0f + 5.0f);
+        float hitY = pos.y + 100.0f;
         PunchHitbox.UpdatePosition(hitX, hitY, 0.0f, 0.0f);
 
         if (!PunchHitApplied && PunchHitbox.CheckCollision(targetHurtboxRect))
@@ -225,7 +264,7 @@ void Combat::UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, 
         PunchHitApplied = false;
     }
 
-    // 2. Hitbox de espada NeonSwordRed
+    // 2. Hitbox de arma
     Weapon* activeWeapon = (P->GetActualWeapon() == Weapon1) ? P->GetWeapon1() : P->GetWeapon2();
     Move* activeMove = PlayerCombat.GetCurrentMove();
     int animFrame1 = PlayerCombat.GetAnimState().CurrentFrame1;
@@ -249,7 +288,7 @@ void Combat::UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, 
         MoveSetWeapons nsrMoves = activeWeapon->GetMoveSet();
 
         if (activeMove == nsrMoves.Normal1)
-        { // Thrust
+        {
             swordW = 200.0f;
             swordH = 35.0f;
             swordOffsetY = 120.0f;
@@ -258,57 +297,39 @@ void Combat::UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, 
             swordWindowActive = (animFrame1 >= 2 && animFrame1 <= 7);
         }
         else if (activeMove == nsrMoves.Normal2)
-        { // RotaryCut (trayectoria por frames)
+        {
             swordDamage = 20.0f;
-
             if (animFrame1 >= 1 && animFrame1 <= 2)
             {
-                swordW = 140.0f;
-                swordH = 120.0f;
-                swordOffsetY = 10.0f;
-                swordGapX = -15.0f;
+                swordW = 140.0f; swordH = 120.0f; swordOffsetY = 10.0f; swordGapX = -15.0f;
                 swordWindowActive = true;
             }
             else if (animFrame1 >= 3 && animFrame1 <= 5)
             {
-                swordW = 200.0f;
-                swordH = 200.0f;
-                swordOffsetY = 0.0f;
-                swordGapX = 10.0f;
+                swordW = 200.0f; swordH = 200.0f; swordOffsetY = 0.0f; swordGapX = 10.0f;
                 swordWindowActive = true;
             }
             else if (animFrame1 >= 6 && animFrame1 <= 8)
             {
-                swordW = 140.0f;
-                swordH = 140.0f;
-                swordOffsetY = 55.0f;
-                swordGapX = 0.0f;
+                swordW = 140.0f; swordH = 140.0f; swordOffsetY = 55.0f; swordGapX = 0.0f;
                 swordWindowActive = true;
             }
         }
         else if (activeMove == nsrMoves.Special1)
-        { // CrimsonOrbit (efecto circular/envolvente)
+        {
             centerOnPlayer = true;
-            swordW = 240.0f;
-            swordH = 220.0f;
-            swordDamage = 25.0f;
+            swordW = 240.0f; swordH = 220.0f; swordDamage = 25.0f;
             swordWindowActive = (animFrame1 >= 2 && animFrame1 <= 11);
         }
         else if (activeMove == nsrMoves.Special2)
-        { // NeonBurst (efecto circular/ráfaga)
+        {
             centerOnPlayer = true;
-            swordW = 240.0f;
-            swordH = 220.0f;
-            swordDamage = 28.0f;
+            swordW = 240.0f; swordH = 220.0f; swordDamage = 28.0f;
             swordWindowActive = (animFrame1 >= 2 && animFrame1 <= 11);
         }
         else if (activeMove == nsrMoves.Ultimate)
-        { // PiercedByLight
-            swordW = 240.0f;
-            swordH = 90.0f;
-            swordOffsetY = 55.0f;
-            swordGapX = 0.0f;
-            swordDamage = 35.0f;
+        {
+            swordW = 240.0f; swordH = 90.0f; swordOffsetY = 55.0f; swordGapX = 0.0f; swordDamage = 35.0f;
             swordWindowActive = (animFrame1 >= 3 && animFrame1 <= 12);
         }
     }
@@ -325,15 +346,13 @@ void Combat::UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, 
 
         if (centerOnPlayer)
         {
-            sHitX = (PlayerPosition.x + 57.5f) - (swordW * 0.5f);
-            sHitY = (PlayerPosition.y + 100.0f) - (swordH * 0.5f);
+            sHitX = (pos.x + 57.5f) - (swordW * 0.5f);
+            sHitY = (pos.y + 100.0f) - (swordH * 0.5f);
         }
         else
         {
-            sHitX = FlipX
-                              ? (PlayerPosition.x - swordW - swordGapX)
-                              : (PlayerPosition.x + 115.0f + swordGapX);
-            sHitY = PlayerPosition.y + swordOffsetY;
+            sHitX = FlipX ? (pos.x - swordW - swordGapX) : (pos.x + 115.0f + swordGapX);
+            sHitY = pos.y + swordOffsetY;
         }
 
         SwordHitbox = Hitbox(sHitX, sHitY, swordW, swordH, true);
@@ -377,10 +396,10 @@ void Combat::UpdateMoveBasePlayer1()
     MoveSetBase base = P->GetMoveBase();
     Move* current = PlayerCombat.GetCurrentMove();
 
-    const bool moveLeft  = IsKeyDown(KEY_A);
-    const bool moveRight = IsKeyDown(KEY_D);
-    const bool moveUp    = IsKeyDown(KEY_W);
-    const bool moveDown  = IsKeyDown(KEY_S);
+    const bool moveLeft  = IsKeyDown(KEY_LEFT);
+    const bool moveRight = IsKeyDown(KEY_RIGHT);
+    const bool moveUp    = IsKeyDown(KEY_UP);
+    const bool moveDown  = IsKeyDown(KEY_DOWN);
 
     const float walkSpeedX = (float)GetScreenWidth() / 150.0f;
     const float walkSpeedY = (float)GetScreenHeight() / 80.0f;
@@ -575,19 +594,25 @@ bool Combat::HasRecentSequence(const std::deque<DirEntry>& DB, int Count, InputD
 
 }
 
-void Combat::VisualSettingsP1(int DepthStart, int DepthEnd,  float Rtation, int Cancel, Vector2 V1, Vector2 V2, Vector2 V3)
+void Combat::VisualSettingsP1(int DepthStart, int DepthEnd, float Rtation, int Cancel, Vector2 V1, Vector2 V2, Vector2 V3)
 {
     DepthSwapStart = DepthStart;
     DepthSwapEnd = DepthEnd;
     Rotation = Rtation;
     CancelFrame = Cancel;
-    if(V1.x != 0)PlayerPosition.x = PlayerPosition.x + V1.x;
-    if(V2.x != 0)PlayerOffSet1.x = PlayerPosition.x + V2.x;
-    if(V3.x != 0)PlayerOffSet2.x = PlayerPosition.x + V3.x;
 
-    if(V1.y != 0){PlayerPosition.y = PlayerPosition.y + V1.y;}
-    if(V2.y != 0){PlayerOffSet1.y = PlayerPosition.y + V2.y;}
-    if(V3.y != 0){PlayerOffSet2.y = PlayerPosition.y + V3.y;}
+    // Partimos siempre desde PlayerPosition para no acumular offsets de frames o ataques previos
+    PlayerOffSet1 = PlayerPosition;
+    PlayerOffSet2 = PlayerPosition;
+
+    if (V1.x != 0) PlayerPosition.x += V1.x;
+    if (V1.y != 0) PlayerPosition.y += V1.y;
+
+    if (V2.x != 0) PlayerOffSet1.x = PlayerPosition.x + V2.x;
+    if (V2.y != 0) PlayerOffSet1.y = PlayerPosition.y + V2.y;
+
+    if (V3.x != 0) PlayerOffSet2.x = PlayerPosition.x + V3.x;
+    if (V3.y != 0) PlayerOffSet2.y = PlayerPosition.y + V3.y;
 }
 
 // Neon Sword Red Moves
@@ -596,18 +621,23 @@ void Combat::UpdateMoveNSRPlayer1()
     static std::deque<DirEntry> DirBuffer;
 
     Weapon* ActiveWeapon = nullptr;
-    if(P->GetActualWeapon() == Weapon1 && P->GetWeapon1()->GetWeaponName() == "NeonSwordRed") ActiveWeapon = P->GetWeapon1();
-    else if (P->GetActualWeapon() == Weapon2 && P->GetWeapon2()->GetWeaponName() == "NeonSwordRed") ActiveWeapon = P->GetWeapon2();
+    if (P != nullptr)
+    {
+        if (P->GetActualWeapon() == Weapon1 && P->GetWeapon1() != nullptr && P->GetWeapon1()->GetWeaponName() == "NeonSwordRed")
+            ActiveWeapon = P->GetWeapon1();
+        else if (P->GetActualWeapon() == Weapon2 && P->GetWeapon2() != nullptr && P->GetWeapon2()->GetWeaponName() == "NeonSwordRed")
+            ActiveWeapon = P->GetWeapon2();
+    }
 
-    if(ActiveWeapon == nullptr){UpdateMoveBasePlayer1(); return;}
-    if(IsBackward){UpdateMoveBasePlayer1(); return;}
+    if (ActiveWeapon == nullptr) { UpdateMoveBasePlayer1(); return; }
+    if (IsBackward) { UpdateMoveBasePlayer1(); return; }
 
     MoveSetWeapons NSR;
-    if(ActiveWeapon->GetWeaponName() == "NeonSwordRed") NSR = ActiveWeapon->GetMoveSet();
+    if (ActiveWeapon->GetWeaponName() == "NeonSwordRed") NSR = ActiveWeapon->GetMoveSet();
 
     static int BufferFrameCounter = 0;
 
-    if(BufferFrameCounter > (float)GetFPS()*BufferWindow)
+    if (BufferFrameCounter > (float)GetFPS() * BufferWindow)
     {
         DirBuffer.clear();
         BufferFrameCounter = 0;
@@ -615,46 +645,46 @@ void Combat::UpdateMoveNSRPlayer1()
 
     Move* RequestedMove = nullptr;
 
-    if(BufferFrameCounter <= (float)GetFPS()*BufferWindow)
+    if (BufferFrameCounter <= (float)GetFPS() * BufferWindow)
     {
-        KeyboardKey ForwardKey = KEY_D;
-        KeyboardKey BackwardKey = KEY_A;
-        if(FlipX)
+        KeyboardKey ForwardKey = KEY_RIGHT;
+        KeyboardKey BackwardKey = KEY_LEFT;
+        if (FlipX)
         {
-            ForwardKey = KEY_A;
-            BackwardKey = KEY_D;
+            ForwardKey = KEY_LEFT;
+            BackwardKey = KEY_RIGHT;
         }
 
-        if(IsKeyPressed(ForwardKey)) DirBuffer.push_back({Forward});
-        if(IsKeyPressed(BackwardKey)) DirBuffer.push_back({Backward});
-        if(IsKeyPressed(KEY_W)) DirBuffer.push_back({Up});
-        if(IsKeyPressed(KEY_S)) DirBuffer.push_back({Down});
+        if (IsKeyPressed(ForwardKey)) DirBuffer.push_back({Forward});
+        if (IsKeyPressed(BackwardKey)) DirBuffer.push_back({Backward});
+        if (IsKeyPressed(KEY_UP)) DirBuffer.push_back({Up});
+        if (IsKeyPressed(KEY_DOWN)) DirBuffer.push_back({Down});
 
-        while(DirBuffer.size() > 8){DirBuffer.pop_front();}
+        while (DirBuffer.size() > 8) { DirBuffer.pop_front(); }
 
-        if(IsKeyPressed(KEY_U))
+        if (IsKeyPressed(KEY_U))
         {
-            if(HasRecentSequence(DirBuffer, 3, Forward, Down, Forward)){RequestedMove = NSR.Special1;}
-            else if(HasRecentSequence(DirBuffer, 3, Forward, Backward, Forward)){RequestedMove = NSR.Special2;}
-            else if(P->GetIsAttack()){RequestedMove = NSR.Normal2;}
-            else{RequestedMove = NSR.Normal1;}
+            if (HasRecentSequence(DirBuffer, 3, Forward, Down, Forward)) { RequestedMove = NSR.Special1; }
+            else if (HasRecentSequence(DirBuffer, 3, Forward, Backward, Forward)) { RequestedMove = NSR.Special2; }
+            else if (P->GetIsAttack()) { RequestedMove = NSR.Normal2; }
+            else { RequestedMove = NSR.Normal1; }
         }
         BufferFrameCounter++;
     }
 
     static bool Special2TeleportApplied = false;
 
-    if(!P->GetIsAttack() && RequestedMove == NSR.Normal1) //No está atacando o no logró encadenar, entonces reinicia con normal1
+    if (!P->GetIsAttack() && RequestedMove == NSR.Normal1) // No está atacando o no logró encadenar, entonces reinicia con normal1
     {
         MoveEndOrReset = true;
         PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, MoveEndOrReset);
         PlayerCombat.SetPrevMove(nullptr);
         PlayerCombat.SetCurrentMove(RequestedMove);
 
-        if(IsKeyPressed(KEY_A)) FlipX = true;
-        else if(IsKeyPressed(KEY_D)) FlipX = false;
+        if (IsKeyPressed(KEY_LEFT)) FlipX = true;
+        else if (IsKeyPressed(KEY_RIGHT)) FlipX = false;
 
-        if(!PlayerCombat.ValidateMove()){UpdateMoveBasePlayer1(); return;}
+        if (!PlayerCombat.ValidateMove()) { UpdateMoveBasePlayer1(); return; }
 
         SwordHitApplied = false;
         Special2TeleportApplied = false;
@@ -669,71 +699,72 @@ void Combat::UpdateMoveNSRPlayer1()
         DepthSwapEnd = 0;
         MoveEndOrReset = false;
         Rotation = 0.0f;
+        PlayerOffSet1 = PlayerPosition;
+        PlayerOffSet2 = PlayerPosition;
         PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, MoveEndOrReset);
         return;
     }
 
-    if(P->GetIsAttack() && PlayerCombat.GetCurrentMove() != nullptr)
+    if (P->GetIsAttack() && PlayerCombat.GetCurrentMove() != nullptr)
     {
         int AnimTotalFrames = 0;
         int CurrentLayerFrame = 0;
-        static int CurrentFrame = 0; //puede ser global, pues siempre será menor a los frames totales
+        static int CurrentFrame = 0;
 
         static Vector2 SaveBeforePosition = PlayerPosition;
         static Vector2 SaveBeforeOffset1 = PlayerOffSet1;
         static Vector2 SaveBeforeOffset2 = PlayerOffSet2;
 
         Move* CurrentMove = PlayerCombat.GetCurrentMove();
-        
-        if(CurrentMove == NSR.Normal1) 
+
+        if (CurrentMove == NSR.Normal1)
         {
             SaveBeforePosition = PlayerPosition;
-            SaveBeforeOffset1 = PlayerOffSet1;
-            SaveBeforeOffset2 = PlayerOffSet2;
-            AnimTotalFrames = CurrentMove->GetAnimation1()->totalFrames; 
-            if(FlipX){VisualSettingsP1(0, 0, 0, 5, {0, 0}, {-(float)GetScreenWidth()/9.34f, (float)GetScreenHeight()/7.3f}, {0 ,0});}
-            else{VisualSettingsP1(0, 0, 0, 5, {0, 0}, {-(float)GetScreenWidth()/250.0f, (float)GetScreenHeight()/7.3f}, {0 ,0});}
+            SaveBeforeOffset1 = PlayerPosition;
+            SaveBeforeOffset2 = PlayerPosition;
+            AnimTotalFrames = (CurrentMove->GetAnimation1() != nullptr) ? CurrentMove->GetAnimation1()->totalFrames : 0;
+            if (FlipX) { VisualSettingsP1(0, 0, 0, 5, {0, 0}, {-(float)GetScreenWidth() / 9.34f, 0.0f}, {0, 0}); }
+            else { VisualSettingsP1(0, 0, 0, 5, {0, 0}, {-(float)GetScreenWidth() / 250.0f, 0.0f}, {0, 0}); }
             CurrentLayerFrame = PlayerCombat.GetAnimState().CurrentFrame1;
         }
-        else if(PlayerCombat.GetCurrentMove() == NSR.Normal2) 
+        else if (PlayerCombat.GetCurrentMove() == NSR.Normal2)
         {
             SaveBeforePosition = PlayerPosition;
-            SaveBeforeOffset1 = PlayerOffSet1;
-            SaveBeforeOffset2 = PlayerOffSet2;
-            AnimTotalFrames = CurrentMove->GetAnimation1()->totalFrames; 
-            if(FlipX){VisualSettingsP1(3, 8, 0, 9, {0, 0}, {0, 0}, {0 ,0});}
-            else{VisualSettingsP1(3, 8, 0, 9, {0, 0}, {0, 0}, {0 ,0});}
+            SaveBeforeOffset1 = PlayerPosition;
+            SaveBeforeOffset2 = PlayerPosition;
+            AnimTotalFrames = (CurrentMove->GetAnimation1() != nullptr) ? CurrentMove->GetAnimation1()->totalFrames : 0;
+            if (FlipX) { VisualSettingsP1(3, 8, 0, 9, {0, 0}, {0, 0}, {0, 0}); }
+            else { VisualSettingsP1(3, 8, 0, 9, {0, 0}, {0, 0}, {0, 0}); }
             CurrentLayerFrame = PlayerCombat.GetAnimState().CurrentFrame1;
         }
-        else if(PlayerCombat.GetCurrentMove() == NSR.Special1) 
+        else if (PlayerCombat.GetCurrentMove() == NSR.Special1)
         {
             SaveBeforePosition = PlayerPosition;
-            SaveBeforeOffset1 = PlayerOffSet1;
-            SaveBeforeOffset2 = PlayerOffSet2;
-            AnimTotalFrames = CurrentMove->GetAnimation3()->totalFrames; 
-            if(FlipX){VisualSettingsP1(2, 9, 0, 18, {0, 0}, {0, 0}, {0 ,0});}
-            else{VisualSettingsP1(2, 9, 0, 18, {0, 0}, {0, 0}, {0 ,0});}
+            SaveBeforeOffset1 = PlayerPosition;
+            SaveBeforeOffset2 = PlayerPosition;
+            AnimTotalFrames = (CurrentMove->GetAnimation3() != nullptr) ? CurrentMove->GetAnimation3()->totalFrames : 0;
+            if (FlipX) { VisualSettingsP1(2, 9, 0, 18, {0, 0}, {0, 0}, {0, 0}); }
+            else { VisualSettingsP1(2, 9, 0, 18, {0, 0}, {0, 0}, {0, 0}); }
             CurrentLayerFrame = PlayerCombat.GetAnimState().CurrentFrame3;
         }
-        else if(PlayerCombat.GetCurrentMove() == NSR.Special2) 
+        else if (PlayerCombat.GetCurrentMove() == NSR.Special2)
         {
             SaveBeforePosition = PlayerPosition;
-            SaveBeforeOffset1 = PlayerOffSet1;
-            SaveBeforeOffset2 = PlayerOffSet2;
-            AnimTotalFrames = CurrentMove->GetAnimation1()->totalFrames;
-            if(FlipX){VisualSettingsP1(0, 0, 0, 20, {0, 0}, {0, 0}, {0 ,0});}
-            else{VisualSettingsP1(0, 0, 0, 20, {0, 0}, {0, 0}, {0 ,0});} 
+            SaveBeforeOffset1 = PlayerPosition;
+            SaveBeforeOffset2 = PlayerPosition;
+            AnimTotalFrames = (CurrentMove->GetAnimation1() != nullptr) ? CurrentMove->GetAnimation1()->totalFrames : 0;
+            if (FlipX) { VisualSettingsP1(0, 0, 0, 20, {0, 0}, {0, 0}, {0, 0}); }
+            else { VisualSettingsP1(0, 0, 0, 20, {0, 0}, {0, 0}, {0, 0}); }
             CurrentLayerFrame = PlayerCombat.GetAnimState().CurrentFrame1;
-            float F = PlayerCombat.GetAnimState().CurrentFrame1*PlayerCombat.GetCurrentMove()->GetAnimation1()->frameSpeed;
 
-            if(CurrentLayerFrame == 7 && !Special2TeleportApplied)//no aplico esto en las demas animaciones dado que special 2 es un caso particular donde el personaje se "teletransporta"
+            if (CurrentLayerFrame == 7 && !Special2TeleportApplied)
             {
-                if(FlipX){VisualSettingsP1(0, 0, 0, 20, {-(float)GetScreenWidth()/4.0f, 0}, {-(float)GetScreenWidth()/10.0f, 0}, {-(float)GetScreenWidth()/10.0f ,0});}
-                else{VisualSettingsP1(0, 0, 0, 20, {(float)GetScreenWidth()/4.0f, 0}, {(float)GetScreenWidth()/15.0f, 0}, {(float)GetScreenWidth()/10.0f ,0});}
+                if (FlipX) { VisualSettingsP1(0, 0, 0, 20, {-(float)GetScreenWidth() / 4.0f, 0}, {-(float)GetScreenWidth() / 10.0f, 0}, {-(float)GetScreenWidth() / 10.0f, 0}); }
+                else { VisualSettingsP1(0, 0, 0, 20, {(float)GetScreenWidth() / 4.0f, 0}, {(float)GetScreenWidth() / 15.0f, 0}, {(float)GetScreenWidth() / 10.0f, 0}); }
                 Special2TeleportApplied = true;
             }
         }
-        else{UpdateMoveBasePlayer1(); return;}
+        else { UpdateMoveBasePlayer1(); return; }
 
         const bool IsCurrentSpecial = (CurrentMove == NSR.Special1 || CurrentMove == NSR.Special2);
         const bool isRequestedSpecial = (RequestedMove == NSR.Special1 || RequestedMove == NSR.Special2);
@@ -747,10 +778,10 @@ void Combat::UpdateMoveNSRPlayer1()
             CurrentSpecialCounted = true;
         }
 
-        if (P->GetActualWeapon() == Weapon1){activeWeaponSpecialCount = Weapon1SpecialsInCombo;}
-        else if (P->GetActualWeapon() == Weapon2){activeWeaponSpecialCount = Weapon2SpecialsInCombo;}
+        if (P->GetActualWeapon() == Weapon1) { activeWeaponSpecialCount = Weapon1SpecialsInCombo; }
+        else if (P->GetActualWeapon() == Weapon2) { activeWeaponSpecialCount = Weapon2SpecialsInCombo; }
 
-        if(RequestedMove != nullptr && SwordHitApplied && CurrentLayerFrame >= CancelFrame)
+        if (RequestedMove != nullptr && SwordHitApplied && CurrentLayerFrame >= CancelFrame)
         {
             if (isRequestedSpecial && activeWeaponSpecialCount >= 2)
             {
@@ -761,6 +792,8 @@ void Combat::UpdateMoveNSRPlayer1()
                 DepthSwapStart = 0;
                 DepthSwapEnd = 0;
                 CancelFrame = 0;
+                PlayerOffSet1 = PlayerPosition;
+                PlayerOffSet2 = PlayerPosition;
                 SwordHitApplied = false;
                 Special2TeleportApplied = false;
                 Weapon1SpecialsInCombo = 0;
@@ -775,14 +808,16 @@ void Combat::UpdateMoveNSRPlayer1()
             }
 
             MoveEndOrReset = false;
-            if(CurrentMove->CanChainInto(RequestedMove->GetAtName()))
+            if (CurrentMove->CanChainInto(RequestedMove->GetAtName()))
             {
                 MoveEndOrReset = true;
                 PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, MoveEndOrReset);
                 PlayerCombat.SetPrevMove(PlayerCombat.GetCurrentMove());
                 PlayerCombat.SetCurrentMove(RequestedMove);
-                
-                if(!PlayerCombat.ValidateMove())
+                PlayerOffSet1 = PlayerPosition;
+                PlayerOffSet2 = PlayerPosition;
+
+                if (!PlayerCombat.ValidateMove())
                 {
                     CurrentFrame = 0;
                     Special2TeleportApplied = false;
@@ -811,6 +846,8 @@ void Combat::UpdateMoveNSRPlayer1()
             DepthSwapStart = 0;
             DepthSwapEnd = 0;
             CancelFrame = 0;
+            PlayerOffSet1 = PlayerPosition;
+            PlayerOffSet2 = PlayerPosition;
             SwordHitApplied = false;
             Special2TeleportApplied = false;
             Weapon1SpecialsInCombo = 0;
@@ -823,7 +860,7 @@ void Combat::UpdateMoveNSRPlayer1()
             UpdateMoveBasePlayer1();
             return;
         }
-        
+
         MoveEndOrReset = false;
         PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, MoveEndOrReset);
         CurrentFrame++;
@@ -837,27 +874,31 @@ void Combat::UpdateMoveNSRPlayer1()
 
         return;
     }
-    else{UpdateMoveBasePlayer1(); return;}
-    
+    else { UpdateMoveBasePlayer1(); return; }
 }
 
 void Combat::UpdateMovePPlayer1()
 {
-     static std::deque<DirEntry> DirBuffer;
+    static std::deque<DirEntry> DirBuffer;
 
     Weapon* ActiveWeapon = nullptr;
-    if(P->GetActualWeapon() == Weapon1 && P->GetWeapon1()->GetWeaponName() == "PlasmaPiercer") ActiveWeapon = P->GetWeapon1();
-    else if (P->GetActualWeapon() == Weapon2 && P->GetWeapon2()->GetWeaponName() == "PlasmaPiercer") ActiveWeapon = P->GetWeapon2();
+    if (P != nullptr)
+    {
+        if (P->GetActualWeapon() == Weapon1 && P->GetWeapon1() != nullptr && P->GetWeapon1()->GetWeaponName() == "PlasmaPiercer")
+            ActiveWeapon = P->GetWeapon1();
+        else if (P->GetActualWeapon() == Weapon2 && P->GetWeapon2() != nullptr && P->GetWeapon2()->GetWeaponName() == "PlasmaPiercer")
+            ActiveWeapon = P->GetWeapon2();
+    }
 
-    if(ActiveWeapon == nullptr){UpdateMoveBasePlayer1(); return;}
-    if(IsBackward){UpdateMoveBasePlayer1(); return;}
+    if (ActiveWeapon == nullptr) { UpdateMoveBasePlayer1(); return; }
+    if (IsBackward) { UpdateMoveBasePlayer1(); return; }
 
     MoveSetWeapons PP;
-    if(ActiveWeapon->GetWeaponName() == "PlasmaPiercer") PP = ActiveWeapon->GetMoveSet();
+    if (ActiveWeapon->GetWeaponName() == "PlasmaPiercer") PP = ActiveWeapon->GetMoveSet();
 
     static int BufferFrameCounter = 0;
 
-    if(BufferFrameCounter > (float)GetFPS()*BufferWindow)
+    if (BufferFrameCounter > (float)GetFPS() * BufferWindow)
     {
         DirBuffer.clear();
         BufferFrameCounter = 0;
@@ -865,44 +906,44 @@ void Combat::UpdateMovePPlayer1()
 
     Move* RequestedMove = nullptr;
 
-    if(BufferFrameCounter <= (float)GetFPS()*BufferWindow)
+    if (BufferFrameCounter <= (float)GetFPS() * BufferWindow)
     {
         KeyboardKey ForwardKey = KEY_D;
         KeyboardKey BackwardKey = KEY_A;
-        if(FlipX)
+        if (FlipX)
         {
             ForwardKey = KEY_A;
             BackwardKey = KEY_D;
         }
 
-        if(IsKeyPressed(ForwardKey)) DirBuffer.push_back({Forward});
-        if(IsKeyPressed(BackwardKey)) DirBuffer.push_back({Backward});
-        if(IsKeyPressed(KEY_W)) DirBuffer.push_back({Up});
-        if(IsKeyPressed(KEY_S)) DirBuffer.push_back({Down});
+        if (IsKeyPressed(ForwardKey)) DirBuffer.push_back({Forward});
+        if (IsKeyPressed(BackwardKey)) DirBuffer.push_back({Backward});
+        if (IsKeyPressed(KEY_W)) DirBuffer.push_back({Up});
+        if (IsKeyPressed(KEY_S)) DirBuffer.push_back({Down});
 
-        while(DirBuffer.size() > 8){DirBuffer.pop_front();}
+        while (DirBuffer.size() > 8) { DirBuffer.pop_front(); }
 
-        if(IsKeyPressed(KEY_U))
+        if (IsKeyPressed(KEY_U))
         {
-            if(HasRecentSequence(DirBuffer, 3, Forward, Down, Forward)){RequestedMove = PP.Special1;}
-            else if(HasRecentSequence(DirBuffer, 3, Forward, Backward, Forward)){RequestedMove = PP.Special2;}
-            else if(P->GetIsAttack()){RequestedMove = PP.Normal2;}
-            else{RequestedMove = PP.Normal1;}
+            if (HasRecentSequence(DirBuffer, 3, Forward, Down, Forward)) { RequestedMove = PP.Special1; }
+            else if (HasRecentSequence(DirBuffer, 3, Forward, Backward, Forward)) { RequestedMove = PP.Special2; }
+            else if (P->GetIsAttack()) { RequestedMove = PP.Normal2; }
+            else { RequestedMove = PP.Normal1; }
         }
         BufferFrameCounter++;
     }
 
-    if(!P->GetIsAttack() && RequestedMove == PP.Normal1) //No está atacando o no logró encadenar, entonces reinicia con normal1
+    if (!P->GetIsAttack() && RequestedMove == PP.Normal1) // No está atacando o no logró encadenar, entonces reinicia con normal1
     {
         MoveEndOrReset = true;
         PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, MoveEndOrReset);
         PlayerCombat.SetPrevMove(nullptr);
         PlayerCombat.SetCurrentMove(RequestedMove);
 
-        if(IsKeyPressed(KEY_A)) FlipX = true;
-        else if(IsKeyPressed(KEY_D)) FlipX = false;
+        if (IsKeyPressed(KEY_A)) FlipX = true;
+        else if (IsKeyPressed(KEY_D)) FlipX = false;
 
-        if(!PlayerCombat.ValidateMove()){UpdateMoveBasePlayer1(); return;}
+        if (!PlayerCombat.ValidateMove()) { UpdateMoveBasePlayer1(); return; }
 
         PiercerHitApplied = false;
         Weapon1SpecialsInCombo = 0;
@@ -920,43 +961,43 @@ void Combat::UpdateMovePPlayer1()
         return;
     }
 
-    if(P->GetIsAttack() && PlayerCombat.GetCurrentMove() != nullptr)
+    if (P->GetIsAttack() && PlayerCombat.GetCurrentMove() != nullptr)
     {
         int AnimTotalFrames = 0;
         int CurrentLayerFrame = 0;
-        static int CurrentFrame = 0; //puede ser global, pues siempre será menor a los frames totales
+        static int CurrentFrame = 0; // puede ser global, pues siempre será menor a los frames totales
 
         Move* CurrentMove = PlayerCombat.GetCurrentMove();
-        
-        if(CurrentMove == PP.Normal1) 
+
+        if (CurrentMove == PP.Normal1)
         {
-            AnimTotalFrames = CurrentMove->GetAnimation1()->totalFrames; 
-            if(FlipX){VisualSettingsP1(0, 0, 0, 18, {0, 0}, {-(float)GetScreenWidth()/9.34f, (float)GetScreenHeight()/7.3f}, {0 ,0});}
-            else{VisualSettingsP1(0, 0, 0, 18, {0, 0}, {-(float)GetScreenWidth()/250.0f, (float)GetScreenHeight()/7.3f}, {0 ,0});}
+            AnimTotalFrames = (CurrentMove->GetAnimation1() != nullptr) ? CurrentMove->GetAnimation1()->totalFrames : 0;
+            if (FlipX) { VisualSettingsP1(0, 0, 0, 18, {0, 0}, {-(float)GetScreenWidth() / 9.34f, (float)GetScreenHeight() / 7.3f}, {0, 0}); }
+            else { VisualSettingsP1(0, 0, 0, 18, {0, 0}, {-(float)GetScreenWidth() / 250.0f, (float)GetScreenHeight() / 7.3f}, {0, 0}); }
             CurrentLayerFrame = PlayerCombat.GetAnimState().CurrentFrame1;
         }
-        else if(PlayerCombat.GetCurrentMove() == PP.Normal2) 
+        else if (PlayerCombat.GetCurrentMove() == PP.Normal2)
         {
-            AnimTotalFrames = CurrentMove->GetAnimation1()->totalFrames; 
-            if(FlipX){VisualSettingsP1(3, 8, 0, 10, {0, 0}, {0, 0}, {0 ,0});}
-            else{VisualSettingsP1(3, 8, 0, 10, {0, 0}, {0, 0}, {0 ,0});}
+            AnimTotalFrames = (CurrentMove->GetAnimation1() != nullptr) ? CurrentMove->GetAnimation1()->totalFrames : 0;
+            if (FlipX) { VisualSettingsP1(3, 8, 0, 10, {0, 0}, {0, 0}, {0, 0}); }
+            else { VisualSettingsP1(3, 8, 0, 10, {0, 0}, {0, 0}, {0, 0}); }
             CurrentLayerFrame = PlayerCombat.GetAnimState().CurrentFrame1;
         }
-        else if(PlayerCombat.GetCurrentMove() == PP.Special1) 
+        else if (PlayerCombat.GetCurrentMove() == PP.Special1)
         {
-            AnimTotalFrames = CurrentMove->GetAnimation2()->totalFrames; 
-            if(FlipX){VisualSettingsP1(2, 9, 0, 8, {0, 0}, {0, 0}, {0 ,0});}
-            else{VisualSettingsP1(2, 9, 0, 8, {0, 0}, {0, 0}, {0 ,0});}
+            AnimTotalFrames = (CurrentMove->GetAnimation2() != nullptr) ? CurrentMove->GetAnimation2()->totalFrames : 0;
+            if (FlipX) { VisualSettingsP1(2, 9, 0, 8, {0, 0}, {0, 0}, {0, 0}); }
+            else { VisualSettingsP1(2, 9, 0, 8, {0, 0}, {0, 0}, {0, 0}); }
             CurrentLayerFrame = PlayerCombat.GetAnimState().CurrentFrame2;
         }
-        else if(PlayerCombat.GetCurrentMove() == PP.Special2) 
+        else if (PlayerCombat.GetCurrentMove() == PP.Special2)
         {
-            AnimTotalFrames = CurrentMove->GetAnimation2()->totalFrames;
-            if(FlipX){VisualSettingsP1(0, 0, 0, 10, {0, 0}, {0, 0}, {0 ,0});}
-            else{VisualSettingsP1(0, 0, 0, 10, {0, 0}, {0, 0}, {0 ,0});} 
+            AnimTotalFrames = (CurrentMove->GetAnimation2() != nullptr) ? CurrentMove->GetAnimation2()->totalFrames : 0;
+            if (FlipX) { VisualSettingsP1(0, 0, 0, 10, {0, 0}, {0, 0}, {0, 0}); }
+            else { VisualSettingsP1(0, 0, 0, 10, {0, 0}, {0, 0}, {0, 0}); }
             CurrentLayerFrame = PlayerCombat.GetAnimState().CurrentFrame2;
         }
-        else{UpdateMoveBasePlayer1(); return;}
+        else { UpdateMoveBasePlayer1(); return; }
 
         const bool IsCurrentSpecial = (CurrentMove == PP.Special1 || CurrentMove == PP.Special2);
         const bool isRequestedSpecial = (RequestedMove == PP.Special1 || RequestedMove == PP.Special2);
@@ -970,10 +1011,10 @@ void Combat::UpdateMovePPlayer1()
             CurrentSpecialCounted = true;
         }
 
-        if (P->GetActualWeapon() == Weapon1){activeWeaponSpecialCount = Weapon1SpecialsInCombo;}
-        else if (P->GetActualWeapon() == Weapon2){activeWeaponSpecialCount = Weapon2SpecialsInCombo;}
+        if (P->GetActualWeapon() == Weapon1) { activeWeaponSpecialCount = Weapon1SpecialsInCombo; }
+        else if (P->GetActualWeapon() == Weapon2) { activeWeaponSpecialCount = Weapon2SpecialsInCombo; }
 
-        if(RequestedMove != nullptr && PiercerHitApplied && CurrentLayerFrame >= CancelFrame)
+        if (RequestedMove != nullptr && PiercerHitApplied && CurrentLayerFrame >= CancelFrame)
         {
             if (isRequestedSpecial && activeWeaponSpecialCount >= 2)
             {
@@ -997,14 +1038,14 @@ void Combat::UpdateMovePPlayer1()
             }
 
             MoveEndOrReset = false;
-            if(CurrentMove->CanChainInto(RequestedMove->GetAtName()))
+            if (CurrentMove->CanChainInto(RequestedMove->GetAtName()))
             {
                 MoveEndOrReset = true;
                 PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, MoveEndOrReset);
                 PlayerCombat.SetPrevMove(PlayerCombat.GetCurrentMove());
                 PlayerCombat.SetCurrentMove(RequestedMove);
-                
-                if(!PlayerCombat.ValidateMove())
+
+                if (!PlayerCombat.ValidateMove())
                 {
                     CurrentFrame = 0;
                     Weapon1SpecialsInCombo = 0;
@@ -1042,13 +1083,520 @@ void Combat::UpdateMovePPlayer1()
             UpdateMoveBasePlayer1();
             return;
         }
-        
+
         MoveEndOrReset = false;
         PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, MoveEndOrReset);
         CurrentFrame++;
 
         return;
     }
-    else{UpdateMoveBasePlayer1(); return;}
+    else { UpdateMoveBasePlayer1(); return; }
+}
 
+void Combat::SetIsPlayer2(bool val) { IsPlayer2 = val; }
+bool Combat::GetIsPlayer2() const { return IsPlayer2; }
+
+void Combat::VisualSettingsP2(int DepthStart, int DepthEnd, float Rtation, int Cancel, Vector2 V1, Vector2 V2, Vector2 V3)
+{
+    DepthSwapStart = DepthStart;
+    DepthSwapEnd = DepthEnd;
+    Rotation = Rtation;
+    CancelFrame = Cancel;
+
+    Player2OffSet1 = Player2Position;
+    Player2OffSet2 = Player2Position;
+
+    if (V1.x != 0) Player2Position.x += V1.x;
+    if (V1.y != 0) Player2Position.y += V1.y;
+
+    if (V2.x != 0) Player2OffSet1.x = Player2Position.x + V2.x;
+    if (V2.y != 0) Player2OffSet1.y = Player2Position.y + V2.y;
+
+    if (V3.x != 0) Player2OffSet2.x = Player2Position.x + V3.x;
+    if (V3.y != 0) Player2OffSet2.y = Player2Position.y + V3.y;
+}
+
+void Combat::UpdateMoveBasePlayer2()
+{
+    if (P == nullptr) return;
+
+    MoveSetBase base = P->GetMoveBase();
+    Move* current = PlayerCombat.GetCurrentMove();
+
+    const bool moveLeft  = IsKeyDown(KEY_A);
+    const bool moveRight = IsKeyDown(KEY_D);
+    const bool moveUp    = IsKeyDown(KEY_W);
+    const bool moveDown  = IsKeyDown(KEY_S);
+
+    const float walkSpeedX = (float)GetScreenWidth() / 150.0f;
+    const float walkSpeedY = (float)GetScreenHeight() / 80.0f;
+    const float dashSpeedX = (float)GetScreenWidth() / 95.0f;
+    const float dashSpeedY = (float)GetScreenHeight() / 65.0f;
+
+    if (P->GetIsAttack() || IsBackward)
+    {
+        if (current == base.Punch && base.Punch != nullptr && base.Punch->GetAnimation1() != nullptr)
+        {
+            int lastFrame = base.Punch->GetAnimation1()->totalFrames - 1;
+            if (PlayerCombat.GetAnimState().CurrentFrame1 >= lastFrame)
+            {
+                PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, true);
+                PlayerCombat.SetPrevMove(nullptr);
+                PlayerCombat.SetCurrentMove(nullptr);
+                IsBackward = false;
+                P->SetIsAttack(false);
+                return;
+            }
+            PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, false);
+            return;
+        }
+
+        if (current == base.BackWard && base.BackWard != nullptr && base.BackWard->GetAnimation1() != nullptr)
+        {
+            if (moveLeft) FlipX = true;
+            else if (moveRight) FlipX = false;
+
+            float dx = 0.0f, dy = 0.0f;
+            if (moveLeft) dx -= dashSpeedX;
+            if (moveRight) dx += dashSpeedX;
+            if (moveUp) dy -= dashSpeedY;
+            if (moveDown) dy += dashSpeedY;
+
+            if (dx == 0.0f && dy == 0.0f) dx = FlipX ? dashSpeedX : -dashSpeedX;
+            else if (dx != 0.0f && dy != 0.0f)
+            {
+                const float invSqrt2 = 0.70710678f;
+                dx *= invSqrt2; dy *= invSqrt2;
+            }
+
+            Player2Position.x += dx;
+            Player2Position.y += dy;
+
+            int lastFrame = base.BackWard->GetAnimation1()->totalFrames - 1;
+            if (PlayerCombat.GetAnimState().CurrentFrame1 >= lastFrame)
+            {
+                PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, true);
+                PlayerCombat.SetPrevMove(nullptr);
+                PlayerCombat.SetCurrentMove(nullptr);
+                IsBackward = false;
+                P->SetIsAttack(false);
+                return;
+            }
+            PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, false);
+            return;
+        }
+
+        IsBackward = false;
+        P->SetIsAttack(false);
+    }
+
+    if (IsKeyPressed(KEY_G) && base.Punch != nullptr)
+    {
+        if (current != nullptr && current != base.Punch)
+            PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, true);
+
+        if (moveLeft) FlipX = true;
+        else if (moveRight) FlipX = false;
+
+        PlayerCombat.SetPrevMove(nullptr);
+        PlayerCombat.SetCurrentMove(base.Punch);
+        if (!PlayerCombat.ValidateMove()) return;
+
+        P->SetIsAttack(true);
+        IsBackward = false;
+        PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, false);
+        return;
+    }
+
+    if (IsKeyPressed(KEY_H) && base.BackWard != nullptr)
+    {
+        if (current != nullptr && current != base.BackWard)
+            PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, true);
+
+        if (moveLeft) FlipX = true;
+        else if (moveRight) FlipX = false;
+
+        PlayerCombat.SetPrevMove(nullptr);
+        PlayerCombat.SetCurrentMove(base.BackWard);
+        if (!PlayerCombat.ValidateMove()) return;
+
+        IsBackward = true;
+        P->SetIsAttack(false);
+        PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, false);
+        return;
+    }
+
+    Move* nextMove = base.Standing;
+    float dx = 0.0f, dy = 0.0f;
+    if (moveLeft) dx -= walkSpeedX;
+    if (moveRight) dx += walkSpeedX;
+    if (moveUp) dy -= walkSpeedY;
+    if (moveDown) dy += walkSpeedY;
+
+    const bool hasHorizontal = (moveLeft != moveRight);
+    const bool hasVertical   = (moveUp != moveDown);
+
+    if (hasHorizontal) { FlipX = moveLeft; nextMove = base.Walk; }
+    else if (hasVertical) { nextMove = moveUp ? base.WalkUP : base.WalkDown; }
+
+    if (dx != 0.0f && dy != 0.0f)
+    {
+        const float invSqrt2 = 0.70710678f;
+        dx *= invSqrt2; dy *= invSqrt2;
+    }
+
+    if (nextMove == nullptr) return;
+
+    if (current != nextMove)
+    {
+        PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, true);
+        PlayerCombat.SetCurrentMove(nextMove);
+        if (!PlayerCombat.ValidateMove()) return;
+    }
+
+    if (nextMove->GetAnimation1() != nullptr)
+    {
+        int lastFrame = nextMove->GetAnimation1()->totalFrames - 1;
+        if (PlayerCombat.GetAnimState().CurrentFrame1 >= lastFrame)
+            PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, true);
+    }
+
+    Player2Position.x += dx;
+    Player2Position.y += dy;
+    PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, false);
+}
+
+void Combat::UpdateMoveNSRPlayer2()
+{
+    static std::deque<DirEntry> DirBuffer;
+
+    Weapon* ActiveWeapon = nullptr;
+    if (P != nullptr)
+    {
+        if (P->GetActualWeapon() == Weapon1 && P->GetWeapon1() != nullptr && P->GetWeapon1()->GetWeaponName() == "NeonSwordRed")
+            ActiveWeapon = P->GetWeapon1();
+        else if (P->GetActualWeapon() == Weapon2 && P->GetWeapon2() != nullptr && P->GetWeapon2()->GetWeaponName() == "NeonSwordRed")
+            ActiveWeapon = P->GetWeapon2();
+    }
+
+    if (ActiveWeapon == nullptr || IsBackward) { UpdateMoveBasePlayer2(); return; }
+
+    MoveSetWeapons NSR = ActiveWeapon->GetMoveSet();
+    static int BufferFrameCounter = 0;
+
+    if (BufferFrameCounter > (float)GetFPS() * BufferWindow)
+    {
+        DirBuffer.clear();
+        BufferFrameCounter = 0;
+    }
+
+    Move* RequestedMove = nullptr;
+    if (BufferFrameCounter <= (float)GetFPS() * BufferWindow)
+    {
+        KeyboardKey ForwardKey = FlipX ? KEY_A : KEY_D;
+        KeyboardKey BackwardKey = FlipX ? KEY_D : KEY_A;
+
+        if (IsKeyPressed(ForwardKey)) DirBuffer.push_back({Forward});
+        if (IsKeyPressed(BackwardKey)) DirBuffer.push_back({Backward});
+        if (IsKeyPressed(KEY_W)) DirBuffer.push_back({Up});
+        if (IsKeyPressed(KEY_S)) DirBuffer.push_back({Down});
+
+        while (DirBuffer.size() > 8) DirBuffer.pop_front();
+
+        if (IsKeyPressed(KEY_F))
+        {
+            if (HasRecentSequence(DirBuffer, 3, Forward, Down, Forward)) RequestedMove = NSR.Special1;
+            else if (HasRecentSequence(DirBuffer, 3, Forward, Backward, Forward)) RequestedMove = NSR.Special2;
+            else if (P->GetIsAttack()) RequestedMove = NSR.Normal2;
+            else RequestedMove = NSR.Normal1;
+        }
+        BufferFrameCounter++;
+    }
+
+    static bool Special2TeleportApplied = false;
+
+    if (!P->GetIsAttack() && RequestedMove == NSR.Normal1)
+    {
+        MoveEndOrReset = true;
+        PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, MoveEndOrReset);
+        PlayerCombat.SetPrevMove(nullptr);
+        PlayerCombat.SetCurrentMove(RequestedMove);
+
+        if (IsKeyPressed(KEY_A)) FlipX = true;
+        else if (IsKeyPressed(KEY_D)) FlipX = false;
+
+        if (!PlayerCombat.ValidateMove()) { UpdateMoveBasePlayer2(); return; }
+
+        SwordHitApplied = false; Special2TeleportApplied = false;
+        Weapon1SpecialsInCombo = 0; Weapon2SpecialsInCombo = 0; CurrentSpecialCounted = false;
+        DirBuffer.clear(); BufferFrameCounter = 0;
+        P->SetIsAttack(true);
+
+        DepthSwapStart = 0; DepthSwapEnd = 0; MoveEndOrReset = false; Rotation = 0.0f;
+        Player2OffSet1 = Player2Position; Player2OffSet2 = Player2Position;
+        PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, MoveEndOrReset);
+        return;
+    }
+
+    if (P->GetIsAttack() && PlayerCombat.GetCurrentMove() != nullptr)
+    {
+        int AnimTotalFrames = 0, CurrentLayerFrame = 0;
+        static Vector2 SaveBeforePosition = Player2Position;
+        static Vector2 SaveBeforeOffset1 = Player2OffSet1;
+        static Vector2 SaveBeforeOffset2 = Player2OffSet2;
+
+        Move* CurrentMove = PlayerCombat.GetCurrentMove();
+        if (CurrentMove == NSR.Normal1)
+        {
+            SaveBeforePosition = Player2Position; SaveBeforeOffset1 = Player2Position; SaveBeforeOffset2 = Player2Position;
+            AnimTotalFrames = (CurrentMove->GetAnimation1() != nullptr) ? CurrentMove->GetAnimation1()->totalFrames : 0;
+            if (FlipX) VisualSettingsP2(0, 0, 0, 5, {0, 0}, {-(float)GetScreenWidth() / 9.34f, 0.0f}, {0, 0});
+            else VisualSettingsP2(0, 0, 0, 5, {0, 0}, {-(float)GetScreenWidth() / 250.0f, 0.0f}, {0, 0});
+            CurrentLayerFrame = PlayerCombat.GetAnimState().CurrentFrame1;
+        }
+        else if (CurrentMove == NSR.Normal2)
+        {
+            SaveBeforePosition = Player2Position; SaveBeforeOffset1 = Player2Position; SaveBeforeOffset2 = Player2Position;
+            AnimTotalFrames = (CurrentMove->GetAnimation1() != nullptr) ? CurrentMove->GetAnimation1()->totalFrames : 0;
+            VisualSettingsP2(3, 8, 0, 9, {0, 0}, {0, 0}, {0, 0});
+            CurrentLayerFrame = PlayerCombat.GetAnimState().CurrentFrame1;
+        }
+        else if (CurrentMove == NSR.Special1)
+        {
+            SaveBeforePosition = Player2Position; SaveBeforeOffset1 = Player2Position; SaveBeforeOffset2 = Player2Position;
+            AnimTotalFrames = (CurrentMove->GetAnimation3() != nullptr) ? CurrentMove->GetAnimation3()->totalFrames : 0;
+            VisualSettingsP2(2, 9, 0, 18, {0, 0}, {0, 0}, {0, 0});
+            CurrentLayerFrame = PlayerCombat.GetAnimState().CurrentFrame3;
+        }
+        else if (CurrentMove == NSR.Special2)
+        {
+            SaveBeforePosition = Player2Position; SaveBeforeOffset1 = Player2Position; SaveBeforeOffset2 = Player2Position;
+            AnimTotalFrames = (CurrentMove->GetAnimation1() != nullptr) ? CurrentMove->GetAnimation1()->totalFrames : 0;
+            VisualSettingsP2(0, 0, 0, 20, {0, 0}, {0, 0}, {0, 0});
+            CurrentLayerFrame = PlayerCombat.GetAnimState().CurrentFrame1;
+            if (CurrentLayerFrame == 7 && !Special2TeleportApplied)
+            {
+                if (FlipX) VisualSettingsP2(0, 0, 0, 20, {-(float)GetScreenWidth() / 4.0f, 0}, {-(float)GetScreenWidth() / 10.0f, 0}, {-(float)GetScreenWidth() / 10.0f, 0});
+                else VisualSettingsP2(0, 0, 0, 20, {(float)GetScreenWidth() / 4.0f, 0}, {(float)GetScreenWidth() / 15.0f, 0}, {(float)GetScreenWidth() / 10.0f, 0});
+                Special2TeleportApplied = true;
+            }
+        }
+        else { UpdateMoveBasePlayer2(); return; }
+
+        const bool IsCurrentSpecial = (CurrentMove == NSR.Special1 || CurrentMove == NSR.Special2);
+        const bool isRequestedSpecial = (RequestedMove == NSR.Special1 || RequestedMove == NSR.Special2);
+        if (IsCurrentSpecial && !CurrentSpecialCounted)
+        {
+            if (P->GetActualWeapon() == Weapon1) Weapon1SpecialsInCombo++;
+            else if (P->GetActualWeapon() == Weapon2) Weapon2SpecialsInCombo++;
+            CurrentSpecialCounted = true;
+        }
+        int activeWeaponSpecialCount = (P->GetActualWeapon() == Weapon2) ? Weapon2SpecialsInCombo : Weapon1SpecialsInCombo;
+
+        if (RequestedMove != nullptr && SwordHitApplied && CurrentLayerFrame >= CancelFrame)
+        {
+            if (isRequestedSpecial && activeWeaponSpecialCount >= 2)
+            {
+                MoveEndOrReset = true;
+                PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, MoveEndOrReset);
+                PlayerCombat.SetPrevMove(nullptr); PlayerCombat.SetCurrentMove(nullptr);
+                DepthSwapStart = 0; DepthSwapEnd = 0; CancelFrame = 0;
+                Player2OffSet1 = Player2Position; Player2OffSet2 = Player2Position;
+                SwordHitApplied = false; Special2TeleportApplied = false;
+                Weapon1SpecialsInCombo = 0; Weapon2SpecialsInCombo = 0; CurrentSpecialCounted = false;
+                DirBuffer.clear(); BufferFrameCounter = 0; P->SetIsAttack(false);
+                UpdateMoveBasePlayer2(); return;
+            }
+            if (CurrentMove->CanChainInto(RequestedMove->GetAtName()))
+            {
+                MoveEndOrReset = true;
+                PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, MoveEndOrReset);
+                PlayerCombat.SetPrevMove(PlayerCombat.GetCurrentMove());
+                PlayerCombat.SetCurrentMove(RequestedMove);
+                Player2OffSet1 = Player2Position; Player2OffSet2 = Player2Position;
+                if (!PlayerCombat.ValidateMove()) { P->SetIsAttack(false); UpdateMoveBasePlayer2(); return; }
+                SwordHitApplied = false; Special2TeleportApplied = false; CurrentSpecialCounted = false;
+                DirBuffer.clear(); BufferFrameCounter = 0;
+            }
+        }
+        else if (AnimTotalFrames > 0 && CurrentLayerFrame >= AnimTotalFrames - 1)
+        {
+            MoveEndOrReset = true;
+            PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, MoveEndOrReset);
+            PlayerCombat.SetPrevMove(nullptr); PlayerCombat.SetCurrentMove(nullptr);
+            DepthSwapStart = 0; DepthSwapEnd = 0; CancelFrame = 0;
+            Player2OffSet1 = Player2Position; Player2OffSet2 = Player2Position;
+            SwordHitApplied = false; Special2TeleportApplied = false;
+            Weapon1SpecialsInCombo = 0; Weapon2SpecialsInCombo = 0; CurrentSpecialCounted = false;
+            DirBuffer.clear(); BufferFrameCounter = 0; P->SetIsAttack(false);
+            UpdateMoveBasePlayer2(); return;
+        }
+
+        MoveEndOrReset = false;
+        PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, MoveEndOrReset);
+        if (!(CurrentMove == NSR.Special2 && Special2TeleportApplied && CurrentLayerFrame >= 7))
+        {
+            Player2Position = SaveBeforePosition;
+            Player2OffSet1 = SaveBeforeOffset1;
+            Player2OffSet2 = SaveBeforeOffset2;
+        }
+        return;
+    }
+    UpdateMoveBasePlayer2();
+}
+
+void Combat::UpdateMovePPlayer2()
+{
+    static std::deque<DirEntry> DirBuffer;
+
+    Weapon* ActiveWeapon = nullptr;
+    if (P != nullptr)
+    {
+        if (P->GetActualWeapon() == Weapon1 && P->GetWeapon1() != nullptr && P->GetWeapon1()->GetWeaponName() == "PlasmaPiercer")
+            ActiveWeapon = P->GetWeapon1();
+        else if (P->GetActualWeapon() == Weapon2 && P->GetWeapon2() != nullptr && P->GetWeapon2()->GetWeaponName() == "PlasmaPiercer")
+            ActiveWeapon = P->GetWeapon2();
+    }
+
+    if (ActiveWeapon == nullptr || IsBackward) { UpdateMoveBasePlayer2(); return; }
+
+    MoveSetWeapons PP = ActiveWeapon->GetMoveSet();
+    static int BufferFrameCounter = 0;
+
+    if (BufferFrameCounter > (float)GetFPS() * BufferWindow)
+    {
+        DirBuffer.clear();
+        BufferFrameCounter = 0;
+    }
+
+    Move* RequestedMove = nullptr;
+    if (BufferFrameCounter <= (float)GetFPS() * BufferWindow)
+    {
+        KeyboardKey ForwardKey = FlipX ? KEY_A : KEY_D;
+        KeyboardKey BackwardKey = FlipX ? KEY_D : KEY_A;
+
+        if (IsKeyPressed(ForwardKey)) DirBuffer.push_back({Forward});
+        if (IsKeyPressed(BackwardKey)) DirBuffer.push_back({Backward});
+        if (IsKeyPressed(KEY_W)) DirBuffer.push_back({Up});
+        if (IsKeyPressed(KEY_S)) DirBuffer.push_back({Down});
+
+        while (DirBuffer.size() > 8) DirBuffer.pop_front();
+
+        if (IsKeyPressed(KEY_F))
+        {
+            if (HasRecentSequence(DirBuffer, 3, Forward, Down, Forward)) RequestedMove = PP.Special1;
+            else if (HasRecentSequence(DirBuffer, 3, Forward, Backward, Forward)) RequestedMove = PP.Special2;
+            else if (P->GetIsAttack()) RequestedMove = PP.Normal2;
+            else RequestedMove = PP.Normal1;
+        }
+        BufferFrameCounter++;
+    }
+
+    if (!P->GetIsAttack() && RequestedMove == PP.Normal1)
+    {
+        MoveEndOrReset = true;
+        PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, MoveEndOrReset);
+        PlayerCombat.SetPrevMove(nullptr); PlayerCombat.SetCurrentMove(RequestedMove);
+
+        if (IsKeyPressed(KEY_A)) FlipX = true;
+        else if (IsKeyPressed(KEY_D)) FlipX = false;
+
+        if (!PlayerCombat.ValidateMove()) { UpdateMoveBasePlayer2(); return; }
+
+        PiercerHitApplied = false;
+        Weapon1SpecialsInCombo = 0; Weapon2SpecialsInCombo = 0; CurrentSpecialCounted = false;
+        DirBuffer.clear(); BufferFrameCounter = 0; P->SetIsAttack(true);
+
+        DepthSwapStart = 0; DepthSwapEnd = 0; MoveEndOrReset = false; Rotation = 0.0f;
+        Player2OffSet1 = Player2Position; Player2OffSet2 = Player2Position;
+        PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, MoveEndOrReset);
+        return;
+    }
+
+    if (P->GetIsAttack() && PlayerCombat.GetCurrentMove() != nullptr)
+    {
+        int AnimTotalFrames = 0, CurrentLayerFrame = 0;
+        Move* CurrentMove = PlayerCombat.GetCurrentMove();
+
+        if (CurrentMove == PP.Normal1)
+        {
+            AnimTotalFrames = (CurrentMove->GetAnimation1() != nullptr) ? CurrentMove->GetAnimation1()->totalFrames : 0;
+            if (FlipX) VisualSettingsP2(0, 0, 0, 18, {0, 0}, {-(float)GetScreenWidth() / 9.34f, (float)GetScreenHeight() / 7.3f}, {0, 0});
+            else VisualSettingsP2(0, 0, 0, 18, {0, 0}, {-(float)GetScreenWidth() / 250.0f, (float)GetScreenHeight() / 7.3f}, {0, 0});
+            CurrentLayerFrame = PlayerCombat.GetAnimState().CurrentFrame1;
+        }
+        else if (CurrentMove == PP.Normal2)
+        {
+            AnimTotalFrames = (CurrentMove->GetAnimation1() != nullptr) ? CurrentMove->GetAnimation1()->totalFrames : 0;
+            VisualSettingsP2(3, 8, 0, 10, {0, 0}, {0, 0}, {0, 0});
+            CurrentLayerFrame = PlayerCombat.GetAnimState().CurrentFrame1;
+        }
+        else if (CurrentMove == PP.Special1)
+        {
+            AnimTotalFrames = (CurrentMove->GetAnimation2() != nullptr) ? CurrentMove->GetAnimation2()->totalFrames : 0;
+            VisualSettingsP2(2, 9, 0, 8, {0, 0}, {0, 0}, {0, 0});
+            CurrentLayerFrame = PlayerCombat.GetAnimState().CurrentFrame2;
+        }
+        else if (CurrentMove == PP.Special2)
+        {
+            AnimTotalFrames = (CurrentMove->GetAnimation2() != nullptr) ? CurrentMove->GetAnimation2()->totalFrames : 0;
+            VisualSettingsP2(0, 0, 0, 10, {0, 0}, {0, 0}, {0, 0});
+            CurrentLayerFrame = PlayerCombat.GetAnimState().CurrentFrame2;
+        }
+        else { UpdateMoveBasePlayer2(); return; }
+
+        const bool IsCurrentSpecial = (CurrentMove == PP.Special1 || CurrentMove == PP.Special2);
+        const bool isRequestedSpecial = (RequestedMove == PP.Special1 || RequestedMove == PP.Special2);
+        if (IsCurrentSpecial && !CurrentSpecialCounted)
+        {
+            if (P->GetActualWeapon() == Weapon1) Weapon1SpecialsInCombo++;
+            else if (P->GetActualWeapon() == Weapon2) Weapon2SpecialsInCombo++;
+            CurrentSpecialCounted = true;
+        }
+        int activeWeaponSpecialCount = (P->GetActualWeapon() == Weapon2) ? Weapon2SpecialsInCombo : Weapon1SpecialsInCombo;
+
+        if (RequestedMove != nullptr && PiercerHitApplied && CurrentLayerFrame >= CancelFrame)
+        {
+            if (isRequestedSpecial && activeWeaponSpecialCount >= 2)
+            {
+                MoveEndOrReset = true;
+                PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, MoveEndOrReset);
+                PlayerCombat.SetPrevMove(nullptr); PlayerCombat.SetCurrentMove(nullptr);
+                DepthSwapStart = 0; DepthSwapEnd = 0; CancelFrame = 0;
+                Player2OffSet1 = Player2Position; Player2OffSet2 = Player2Position;
+                PiercerHitApplied = false;
+                Weapon1SpecialsInCombo = 0; Weapon2SpecialsInCombo = 0; CurrentSpecialCounted = false;
+                DirBuffer.clear(); BufferFrameCounter = 0; P->SetIsAttack(false);
+                UpdateMoveBasePlayer2(); return;
+            }
+            if (CurrentMove->CanChainInto(RequestedMove->GetAtName()))
+            {
+                MoveEndOrReset = true;
+                PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, MoveEndOrReset);
+                PlayerCombat.SetPrevMove(PlayerCombat.GetCurrentMove());
+                PlayerCombat.SetCurrentMove(RequestedMove);
+                Player2OffSet1 = Player2Position; Player2OffSet2 = Player2Position;
+                if (!PlayerCombat.ValidateMove()) { P->SetIsAttack(false); UpdateMoveBasePlayer2(); return; }
+                PiercerHitApplied = false; CurrentSpecialCounted = false;
+                DirBuffer.clear(); BufferFrameCounter = 0;
+            }
+        }
+        else if (AnimTotalFrames > 0 && CurrentLayerFrame >= AnimTotalFrames - 1)
+        {
+            MoveEndOrReset = true;
+            PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, MoveEndOrReset);
+            PlayerCombat.SetPrevMove(nullptr); PlayerCombat.SetCurrentMove(nullptr);
+            DepthSwapStart = 0; DepthSwapEnd = 0; CancelFrame = 0;
+            Player2OffSet1 = Player2Position; Player2OffSet2 = Player2Position;
+            PiercerHitApplied = false;
+            Weapon1SpecialsInCombo = 0; Weapon2SpecialsInCombo = 0; CurrentSpecialCounted = false;
+            DirBuffer.clear(); BufferFrameCounter = 0; P->SetIsAttack(false);
+            UpdateMoveBasePlayer2(); return;
+        }
+
+        MoveEndOrReset = false;
+        PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, MoveEndOrReset);
+        return;
+    }
+    UpdateMoveBasePlayer2();
 }
