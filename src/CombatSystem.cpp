@@ -32,11 +32,19 @@ MoveSetWeapons MoveSetData::NeonSwordRedMoves(AssetManager& AssetManager, Vector
     Move* NeonBurst = new Move("NeonBurst", AssetManager.Search("NSR_Special2(Character)"), AssetManager.Search("NSR_Special2(Sword)"), AssetManager.Search("NSR_Special2(Courteous)"), V1, V2, V3);
     Move* PiercedByLight = new Move("PiercedByLight", AssetManager.Search("NSR_Ultimate(Character)"), AssetManager.Search("NSR_Ultimate(Sword)"), nullptr, V1, V2, nullptr);
 
+    // Encadenamientos misma arma y cruzados con PlasmaPiercer
     Thrust->AddAllowedFollowUp("RotaryCut");
+    Thrust->AddAllowedFollowUp("PP_Normal2");
+
     RotaryCut->AddAllowedFollowUp("CrimsonOrbit");
     RotaryCut->AddAllowedFollowUp("NeonBurst");
+    RotaryCut->AddAllowedFollowUp("PP_Special1");
+
     CrimsonOrbit->AddAllowedFollowUp("RotaryCut");
+    CrimsonOrbit->AddAllowedFollowUp("PP_Normal2");
+
     NeonBurst->AddAllowedFollowUp("RotaryCut");
+    NeonBurst->AddAllowedFollowUp("PP_Normal2");
 
     AllMoves.push_back(Thrust);
     AllMoves.push_back(RotaryCut);
@@ -55,9 +63,16 @@ MoveSetWeapons MoveSetData::PlasmaPiercerMoves(AssetManager& AssetManager, Vecto
     Move* PP_Normal2 = new Move("PP_Normal2", AssetManager.Search("PP_Normal2(Character)"), AssetManager.Search("PP_Normal2(PP)"), nullptr, V1, V2, nullptr);
     Move* PP_Special1 = new Move("PP_Special1", AssetManager.Search("PP_Special1(Character)"), AssetManager.Search("PP_Special1(PP)"), nullptr, V1, V2, nullptr);
 
+    // Encadenamientos misma arma y cruzados con NeonSwordRed
     PP_Normal1->AddAllowedFollowUp("PP_Normal2");
+    PP_Normal1->AddAllowedFollowUp("RotaryCut");
+
     PP_Normal2->AddAllowedFollowUp("PP_Special1");
+    PP_Normal2->AddAllowedFollowUp("CrimsonOrbit");
+    PP_Normal2->AddAllowedFollowUp("NeonBurst");
+
     PP_Special1->AddAllowedFollowUp("PP_Normal2");
+    PP_Special1->AddAllowedFollowUp("RotaryCut");
 
     AllMoves.push_back(PP_Normal1);
     AllMoves.push_back(PP_Normal2);
@@ -148,6 +163,39 @@ void Combat::ForceNeutralOnHitStun()
     DirBuffer.clear();
     BufferedNext = nullptr;
     SpecialCount = 0;
+    ComboStep = 0;
+    ChainWindowTimer = 0.0f;
+    LastSpecialWeapon = nullptr;
+    UsedTwoWeaponExtension = false;
+    AttackBufferedInCurrentMove = false;
+
+    P->SetIsAttack(false);
+}
+
+void Combat::OnWeaponSwapped()
+{
+    if (P == nullptr) return;
+
+    PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, true);
+    PlayerCombat.SetPrevMove(nullptr);
+    PlayerCombat.SetCurrentMove(nullptr);
+
+    DepthSwapStart = 0;
+    DepthSwapEnd = 0;
+    *OffSet1Ptr = *PosPtr;
+    *OffSet2Ptr = *PosPtr;
+
+    IsBackward = false;
+    PunchActiveTimer = 0.0f;
+    PunchHitApplied = false;
+    PunchHitbox.SetActive(false);
+
+    LastSwordMove = nullptr;
+    SwordHitApplied = false;
+    SwordHitbox.SetActive(false);
+
+    BufferedNext = nullptr;
+    AttackBufferedInCurrentMove = false;
 
     P->SetIsAttack(false);
 }
@@ -373,8 +421,6 @@ void Combat::UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, 
         else if (isSwordNormal1Box)
         {
             // Barra completa (200x32) para Normal1 de la espada:
-            // Al mirar a la derecha (FlipX == false), shift negativo (-55) la corre hacia la izquierda para no pasarse.
-            // Al mirar a la izquierda (FlipX == true), shift positivo (+55) la corre hacia la derecha para alinear con la hoja.
             float rightSwordShiftX  = 0.0f;
             float rightSwordOffsetY = 120.0f;
 
@@ -601,33 +647,48 @@ void Combat::UpdateMoveBasePlayer1()
 
 void Combat::UpdateMoveNSRPlayer1()
 {
-    static const float bufferWindow = 0.85f;
+    static const float normalChainWindow = 0.80f;  // Base para normales (0.8s)
+    static const float specialChainWindow = 1.00f; // Tras detectar/ejecutar un especial (1.0s)
     static const int cancelPercent = 50;
-    static bool attackBufferedInCurrentMove = false;
 
     Weapon* activeWeapon = (P->GetActualWeapon() == Weapon1) ? P->GetWeapon1() : P->GetWeapon2();
     if (activeWeapon == nullptr)
     {
-        attackBufferedInCurrentMove = false;
+        AttackBufferedInCurrentMove = false;
+        ComboStep = 0;
+        ChainWindowTimer = 0.0f;
+        LastSpecialWeapon = nullptr;
+        UsedTwoWeaponExtension = false;
         UpdateMoveBasePlayer1();
         return;
     }
 
     if (IsBackward)
     {
-        attackBufferedInCurrentMove = false;
+        AttackBufferedInCurrentMove = false;
+        ComboStep = 0;
+        ChainWindowTimer = 0.0f;
+        LastSpecialWeapon = nullptr;
+        UsedTwoWeaponExtension = false;
         UpdateMoveBasePlayer1();
         return;
     }
 
     MoveSetWeapons nsr = activeWeapon->GetMoveSet();
-    Move* current = PlayerCombat.GetCurrentMove();
     float now = (float)GetTime();
+    float dt = GetFrameTime();
+
+    if (ChainWindowTimer > 0.0f)
+    {
+        ChainWindowTimer -= dt;
+        if (ChainWindowTimer < 0.0f) ChainWindowTimer = 0.0f;
+    }
 
     const bool moveLeft  = IsKeyDown(Controls.left);
     const bool moveRight = IsKeyDown(Controls.right);
 
-    while (!DirBuffer.empty() && (now - DirBuffer.front().time) > bufferWindow)
+    float dirBufferWindow = (ChainWindowTimer > 0.0f) ? ChainWindowTimer : normalChainWindow;
+    while (!DirBuffer.empty() && (now - DirBuffer.front().time) > dirBufferWindow)
     {
         DirBuffer.pop_front();
     }
@@ -646,7 +707,7 @@ void Combat::UpdateMoveNSRPlayer1()
         int step = 0;
         for (const auto& item : DirBuffer)
         {
-            if ((now - item.time) > bufferWindow) continue;
+            if ((now - item.time) > dirBufferWindow) continue;
             if (step == 0 && item.dir == a)      step = 1;
             else if (step == 1 && item.dir == b) step = 2;
             else if (step == 2 && item.dir == c) return true;
@@ -654,11 +715,32 @@ void Combat::UpdateMoveNSRPlayer1()
         return false;
     };
 
-    auto isSpecial = [&](Move* mv) -> bool {
-        return (mv != nullptr) && (mv == nsr.Special1 || mv == nsr.Special2);
+    auto isSpecialMove = [&](Move* mv) -> bool {
+        if (mv == nullptr) return false;
+        const std::string name = mv->GetAtName();
+        return (name == "CrimsonOrbit" || name == "NeonBurst" || name == "PP_Special1");
+    };
+
+    auto isNormal1Move = [&](Move* mv) -> bool {
+        if (mv == nullptr) return false;
+        const std::string name = mv->GetAtName();
+        return (name == "Thrust" || name == "PP_Normal1");
+    };
+
+    auto isNormal2Move = [&](Move* mv) -> bool {
+        if (mv == nullptr) return false;
+        const std::string name = mv->GetAtName();
+        return (name == "RotaryCut" || name == "PP_Normal2");
+    };
+
+    auto resolveSpecialFromBuffer = [&]() -> Move* {
+        if (hasSequence(1, 3, 1) && nsr.Special1 != nullptr) return nsr.Special1;
+        if (hasSequence(1, 2, 1) && nsr.Special2 != nullptr) return nsr.Special2;
+        return nullptr;
     };
 
     auto configureMoveVisuals = [&](Move* mv, bool flip) {
+        if (mv == nullptr) return;
         float dirSign = flip ? -1.0f : 1.0f;
 
         DepthSwapStart = 0;
@@ -671,79 +753,107 @@ void Combat::UpdateMoveNSRPlayer1()
             layerPos.y = PosPtr->y + baseY + (flip ? flipYOff : 0.0f);
         };
 
-        const std::string weaponName = activeWeapon->GetWeaponName();
+        const std::string moveName = mv->GetAtName();
 
-        if (weaponName == "PlasmaPiercer")
+        if (moveName == "PP_Normal1")
         {
-            if (mv == nsr.Normal1)
-            {
-                DepthSwapStart = 0;
-                DepthSwapEnd   = 999; // Arma por delante de Anim1 (personaje)
-                applyLayerOffset(*OffSet1Ptr, 0.0f, 0.0f, -100.0f, 0.0f);
-            }
-            else if (mv == nsr.Normal2)
-            {
-                DepthSwapStart = 0;
-                DepthSwapEnd   = 999;
-                applyLayerOffset(*OffSet1Ptr, 0.0f, 0.0f, -50.0f, 0.0f);
-            }
-            else if (mv == nsr.Special1)
-            {
-                DepthSwapStart = 0;
-                DepthSwapEnd   = 999;
-                applyLayerOffset(*OffSet1Ptr, 0.0f, 0.0f, -50.0f, 0.0f);
-            }
+            DepthSwapStart = 0;
+            DepthSwapEnd   = 999; // Arma por delante de Anim1 (personaje)
+            applyLayerOffset(*OffSet1Ptr, 0.0f, 0.0f, -100.0f, 0.0f);
         }
-        else
+        else if (moveName == "PP_Normal2")
         {
-            if (mv == nsr.Normal1)
-            {
-                DepthSwapStart = 0;
-                DepthSwapEnd   = 0;
-                applyLayerOffset(*OffSet1Ptr, 5.0f, 125.0f, -210.0f, 0.0f);
-            }
-            else if (mv == nsr.Normal2)
-            {
-                DepthSwapStart = 5;
-                DepthSwapEnd   = 12;
-                applyLayerOffset(*OffSet1Ptr, -160.0f, -90.0f, -350.0f, -10.0f);
-            }
-            else if (mv == nsr.Special1)
-            {
-                DepthSwapStart = 4;
-                DepthSwapEnd   = 14;
-                applyLayerOffset(*OffSet1Ptr, 0.0f, 0.0f, 0.0f, 0.0f);
-                applyLayerOffset(*OffSet2Ptr, 0.0f, 0.0f, 0.0f, 0.0f);
-            }
-            else if (mv == nsr.Special2)
-            {
-                DepthSwapStart = 0;
-                DepthSwapEnd   = 0;
-                applyLayerOffset(*OffSet1Ptr, 0.0f, 0.0f, 0.0f, 0.0f);
-                applyLayerOffset(*OffSet2Ptr, 0.0f, 0.0f, 0.0f, 0.0f);
-            }
-            else if (mv == nsr.Ultimate)
-            {
-                DepthSwapStart = 0;
-                DepthSwapEnd   = 0;
-                applyLayerOffset(*OffSet1Ptr, 0.0f, 0.0f, 0.0f, 0.0f);
-            }
+            DepthSwapStart = 0;
+            DepthSwapEnd   = 999;
+            applyLayerOffset(*OffSet1Ptr, 0.0f, 0.0f, -50.0f, 0.0f);
+        }
+        else if (moveName == "PP_Special1")
+        {
+            DepthSwapStart = 0;
+            DepthSwapEnd   = 999;
+            applyLayerOffset(*OffSet1Ptr, 0.0f, 0.0f, -50.0f, 0.0f);
+        }
+        else if (moveName == "Thrust")
+        {
+            DepthSwapStart = 0;
+            DepthSwapEnd   = 0;
+            applyLayerOffset(*OffSet1Ptr, 5.0f, 125.0f, -210.0f, 0.0f);
+        }
+        else if (moveName == "RotaryCut")
+        {
+            DepthSwapStart = 5;
+            DepthSwapEnd   = 12;
+            applyLayerOffset(*OffSet1Ptr, -160.0f, -90.0f, -350.0f, -10.0f);
+        }
+        else if (moveName == "CrimsonOrbit")
+        {
+            DepthSwapStart = 4;
+            DepthSwapEnd   = 14;
+            applyLayerOffset(*OffSet1Ptr, 0.0f, 0.0f, 0.0f, 0.0f);
+            applyLayerOffset(*OffSet2Ptr, 0.0f, 0.0f, 0.0f, 0.0f);
+        }
+        else if (moveName == "NeonBurst")
+        {
+            DepthSwapStart = 0;
+            DepthSwapEnd   = 0;
+            applyLayerOffset(*OffSet1Ptr, 0.0f, 0.0f, 0.0f, 0.0f);
+            applyLayerOffset(*OffSet2Ptr, 0.0f, 0.0f, 0.0f, 0.0f);
+        }
+        else if (moveName == "PiercedByLight")
+        {
+            DepthSwapStart = 0;
+            DepthSwapEnd   = 0;
+            applyLayerOffset(*OffSet1Ptr, 0.0f, 0.0f, 0.0f, 0.0f);
         }
     };
 
-    auto resolveMove = [&](Move* curr) -> Move* {
-        if (hasSequence(1, 3, 1)) return nsr.Special1;
-        if (hasSequence(1, 2, 1)) return nsr.Special2;
+    // Resuelve el siguiente ataque según el paso actual del combo:
+    // Paso 1 (N1) -> Paso 2 (N2) -> Paso 3 (Special) -> Paso 4 (N2) -> Paso 5 (Special)
+    // En Paso 5: si repite arma del especial previo, termina; si es arma distinta, habilita Paso 6 (N2) -> Paso 7 (Special final absoluto).
+    auto resolveNextComboMove = [&](Move* curr, int stepNow) -> Move* {
+        if (curr == nullptr || ChainWindowTimer <= 0.0f) return nullptr;
 
-        if (P->GetIsAttack() && (curr == nsr.Normal1 || isSpecial(curr)))
+        if (stepNow == 1 && isNormal1Move(curr))
         {
             return nsr.Normal2;
         }
 
-        return nsr.Normal1;
+        if (stepNow == 2 && isNormal2Move(curr))
+        {
+            return resolveSpecialFromBuffer();
+        }
+
+        if (stepNow == 3 && isSpecialMove(curr))
+        {
+            return nsr.Normal2;
+        }
+
+        if (stepNow == 4 && isNormal2Move(curr))
+        {
+            return resolveSpecialFromBuffer();
+        }
+
+        // Paso 5: segundo especial ya ejecutado.
+        // Continúa hacia un Normal2 extra únicamente si cambió de arma respecto al especial anterior y aún no usó la extensión.
+        if (stepNow == 5 && isSpecialMove(curr) && !UsedTwoWeaponExtension)
+        {
+            if (LastSpecialWeapon != nullptr && activeWeapon != LastSpecialWeapon)
+            {
+                return nsr.Normal2;
+            }
+            return nullptr;
+        }
+
+        if (stepNow == 6 && isNormal2Move(curr))
+        {
+            return resolveSpecialFromBuffer();
+        }
+
+        // Paso 7 (o cualquier otro estado): final absoluto
+        return nullptr;
     };
 
-    auto startMove = [&](Move* next, bool allowFlipChange) {
+    auto startMove = [&](Move* next, bool allowFlipChange, int nextStep) {
         if (next == nullptr) return;
 
         PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, true);
@@ -756,13 +866,32 @@ void Combat::UpdateMoveNSRPlayer1()
 
         configureMoveVisuals(next, FlipX);
 
-        if (isSpecial(next))
+        if (isSpecialMove(next))
         {
             SpecialCount++;
+            ChainWindowTimer = specialChainWindow; // 1.0s tras especial
+
+            if (nextStep == 3)
+            {
+                LastSpecialWeapon = activeWeapon;
+            }
+            else if (nextStep == 5)
+            {
+                if (LastSpecialWeapon != nullptr && activeWeapon != LastSpecialWeapon)
+                {
+                    UsedTwoWeaponExtension = true;
+                }
+                LastSpecialWeapon = activeWeapon;
+            }
+        }
+        else
+        {
+            ChainWindowTimer = normalChainWindow; // 0.8s base para normales
         }
 
+        ComboStep = nextStep;
         SwordHitApplied = false;
-        attackBufferedInCurrentMove = false;
+        AttackBufferedInCurrentMove = false;
         PlayerCombat.SetPrevMove(PlayerCombat.GetCurrentMove());
         PlayerCombat.SetCurrentMove(next);
         if (!PlayerCombat.ValidateMove()) return;
@@ -770,7 +899,7 @@ void Combat::UpdateMoveNSRPlayer1()
         P->SetIsAttack(true);
         BufferedNext = nullptr;
 
-        if (isSpecial(next))
+        if (isSpecialMove(next))
         {
             DirBuffer.clear();
         }
@@ -784,25 +913,32 @@ void Combat::UpdateMoveNSRPlayer1()
         return f1 && f2 && f3;
     };
 
+    Move* current = PlayerCombat.GetCurrentMove();
+
     if (P->GetIsAttack() && current != nullptr)
     {
         AnimationState state = PlayerCombat.GetAnimState();
 
-        if (current == nsr.Normal1)
+        if (isNormal1Move(current))
         {
             configureMoveVisuals(current, FlipX);
         }
 
         if (IsKeyPressed(Controls.weaponAttack))
         {
-            attackBufferedInCurrentMove = true;
+            AttackBufferedInCurrentMove = true;
         }
 
-        if (attackBufferedInCurrentMove && SpecialCount < 2)
+        // Si se detecta especial dentro de la ventana, amplía la ventana a 1.0s para facilitar la ejecución
+        if (AttackBufferedInCurrentMove && BufferedNext == nullptr && ChainWindowTimer > 0.0f)
         {
-            Move* candidate = resolveMove(current);
+            Move* candidate = resolveNextComboMove(current, ComboStep);
             if (candidate != nullptr && current->CanChainInto(candidate->GetAtName()))
             {
+                if (isSpecialMove(candidate) && ChainWindowTimer < specialChainWindow)
+                {
+                    ChainWindowTimer = specialChainWindow;
+                }
                 BufferedNext = candidate;
             }
         }
@@ -810,18 +946,18 @@ void Combat::UpdateMoveNSRPlayer1()
         int total1 = current->GetAnimation1() ? current->GetAnimation1()->totalFrames : 1;
         int cancelFrame = (total1 * cancelPercent) / 100;
 
-        if (BufferedNext != nullptr && SwordHitApplied && state.CurrentFrame1 >= cancelFrame)
+        if (BufferedNext != nullptr && ChainWindowTimer > 0.0f && state.CurrentFrame1 >= cancelFrame)
         {
-            startMove(BufferedNext, false);
+            startMove(BufferedNext, false, ComboStep + 1);
             PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, false, true, false);
             return;
         }
 
         if (animFinished(current, state))
         {
-            if (BufferedNext != nullptr && SwordHitApplied)
+            if (BufferedNext != nullptr && ChainWindowTimer > 0.0f)
             {
-                startMove(BufferedNext, false);
+                startMove(BufferedNext, false, ComboStep + 1);
                 PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, false, true, false);
                 return;
             }
@@ -834,8 +970,12 @@ void Combat::UpdateMoveNSRPlayer1()
             *OffSet1Ptr                 = *PosPtr;
             *OffSet2Ptr                 = *PosPtr;
             BufferedNext                = nullptr;
-            attackBufferedInCurrentMove = false;
+            AttackBufferedInCurrentMove = false;
             SpecialCount                = 0;
+            ComboStep                   = 0;
+            ChainWindowTimer            = 0.0f;
+            LastSpecialWeapon           = nullptr;
+            UsedTwoWeaponExtension      = false;
             SwordHitApplied             = false;
             P->SetIsAttack(false);
             return;
@@ -845,16 +985,19 @@ void Combat::UpdateMoveNSRPlayer1()
         return;
     }
 
-    attackBufferedInCurrentMove = false;
+    AttackBufferedInCurrentMove = false;
 
     if (IsKeyPressed(Controls.weaponAttack))
     {
         SpecialCount = 0;
+        ComboStep = 0;
+        LastSpecialWeapon = nullptr;
+        UsedTwoWeaponExtension = false;
         SwordHitApplied = false;
-        Move* initial = resolveMove(nullptr);
-        if (initial == nsr.Normal1)
+
+        if (nsr.Normal1 != nullptr)
         {
-            startMove(initial, true);
+            startMove(nsr.Normal1, true, 1);
             PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, false, true, false);
             return;
         }
@@ -862,3 +1005,50 @@ void Combat::UpdateMoveNSRPlayer1()
 
     UpdateMoveBasePlayer1();
 }
+
+// ============================================================================
+// NOTAS DE IMPLEMENTACION: SISTEMA DE CADENAS DE COMBO (1 Y 2 ARMAS)
+// ============================================================================
+// 1. Ventanas de encadenamiento (independientes del hitstun del rival):
+//    - normalChainWindow  (0.80f): ventana base tras ejecutar un ataque normal
+//      (Thrust / PP_Normal1 o RotaryCut / PP_Normal2).
+//    - specialChainWindow (1.00f): ventana ampliada a 1 segundo entero tras
+//      detectar o ejecutar un ataque especial (CrimsonOrbit, NeonBurst o
+//      PP_Special1), para facilitar el siguiente eslabon del combo.
+//    - ChainWindowTimer: temporizador activo que descuenta con GetFrameTime()
+//      cada frame; si llega a 0.0f sin encadenar, se cierra la cadena.
+//
+// 2. Estado del combo en Combat (CombatSystem.hpp):
+//    - ComboStep: lleva la etapa actual de la secuencia:
+//        * Paso 1: Normal 1 (Thrust / PP_Normal1)
+//        * Paso 2: Normal 2 (RotaryCut / PP_Normal2)
+//        * Paso 3: Special (1 o 2 segun secuencia direccional en DirBuffer)
+//        * Paso 4: Normal 2 (RotaryCut / PP_Normal2)
+//        * Paso 5: Special (1 o 2 segun secuencia direccional en DirBuffer)
+//        * Paso 6 y 7 (extension de 2 armas): Normal 2 -> Special (final absoluto)
+//    - LastSpecialWeapon: guarda el puntero al arma con la que se ejecuto el
+//      especial previo para comparar si en el Paso 5 se repite arma o se usa
+//      un arma distinta.
+//    - UsedTwoWeaponExtension: evita que la extension extra de 2 armas se
+//      active mas de una vez por combo.
+//    - AttackBufferedInCurrentMove: registra si se pulso el boton de ataque
+//      durante el movimiento en curso para bufar el siguiente movimiento.
+//
+// 3. Flujo con 1 arma vs. 2 armas y cambio de arma:
+//    - Con 1 arma: N1 -> N2 -> Special -> N2 -> Special y finaliza ahi.
+//    - Con 2 armas: si al llegar al Special del Paso 5 el arma activa es
+//      distinta a LastSpecialWeapon (y no se ha usado la extension), habilita
+//      un N2 extra (Paso 6) y un Special final (Paso 7) como final absoluto.
+//      Si repite la misma arma, cierra en el Paso 5.
+//    - OnWeaponSwapped(): limpia el movimiento/hitbox/buffer actual al cambiar
+//      de arma en medio de un combo, pero conserva ComboStep, ChainWindowTimer,
+//      LastSpecialWeapon y UsedTwoWeaponExtension para continuar la cadena.
+//    - ForceNeutralOnHitStun(): resetea todo el estado del combo (paso,
+//      temporizador, arma del ultimo especial y extension) al recibir stun o
+//      forzar neutral.
+//
+// 4. Encadenamientos cruzados en MoveSetData:
+//    - NeonSwordRedMoves y PlasmaPiercerMoves permiten seguimientos tanto dentro
+//      de la misma arma como hacia/desde la otra arma (Normal2 <-> Special)
+//      para que CanChainInto() no bloquee los cambios de arma mid-combo.
+// ============================================================================

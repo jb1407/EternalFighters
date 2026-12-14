@@ -1,5 +1,6 @@
 #include <cstdlib>
 #include <ctime>
+#include <string>
 #include "raylib.h"
 #include "CombatSystem.hpp"
 #include "enemyAI.hpp"
@@ -39,6 +40,14 @@ namespace
     Weapon* GetActiveWeaponPtr(Player& p)
     {
         return (p.GetActualWeapon() == Weapon2) ? p.GetWeapon2() : p.GetWeapon1();
+    }
+
+    bool IsWeaponSpecialMove(const Combat& combat)
+    {
+        Move* curr = combat.GetCombatManager().GetCurrentMove();
+        if (curr == nullptr) return false;
+        const std::string name = curr->GetAtName();
+        return (name == "CrimsonOrbit" || name == "NeonBurst" || name == "PP_Special1");
     }
 
     void EquipPickupToPlayer(
@@ -144,6 +153,7 @@ int main()
     const int maxRounds = 3;
     const float roundDuration = 60.0f;
     const float playerHitStunDuration = 0.80f;
+    const float specialHitStunDuration = 1.00f;
     const float postStunInvulnDuration = 1.0f;
     const float punchKnockbackDuration = 0.15f;
     const float punchKnockbackSpeed = 1350.0f;
@@ -301,71 +311,72 @@ int main()
         p1Combat.UpdateMoveNSRPlayer1();
         p2Combat.UpdateMoveNSRPlayer1();
     };
+
     auto resetRoundState = [&]() {
-    roundTimer = roundDuration;
-    isPaused = false;
-    isRoundTransition = false;
-    roundTransitionTimer = 0.0f;
+        roundTimer = roundDuration;
+        isPaused = false;
+        isRoundTransition = false;
+        roundTransitionTimer = 0.0f;
 
-    isPreFightCountdown = true;
-    preFightTimer = 3.0f;
-    fightBannerTimer = 0.0f;
+        isPreFightCountdown = true;
+        preFightTimer = 3.0f;
+        fightBannerTimer = 0.0f;
 
-    p1BotHitFlashTimer = 0.0f;
+        p1BotHitFlashTimer = 0.0f;
 
-    // P1: reposiciona y limpia armas, conservando vida y p1Energy
-    PlayerPosition = {p1StartX, p1StartY};
-    PlayerOffSet1 = PlayerPosition;
-    PlayerOffSet2 = PlayerPosition;
+        // P1: reposiciona y limpia armas, conservando vida y p1Energy
+        PlayerPosition = {p1StartX, p1StartY};
+        PlayerOffSet1 = PlayerPosition;
+        PlayerOffSet2 = PlayerPosition;
 
-    p1HitStunTimer = 0.0f;
-    p1KnockbackTimer = 0.0f;
-    p1KnockbackDirX = 0.0f;
-    p1KnockbackSpeed = weaponKnockbackSpeed;
-    p1LastHitWasPunch = false;
-    p1InvulnTimer = 0.0f;
-    p1BlinkAccum = 0.0f;
-    drawP1Visible = true;
-    p1Weapon1Timer = 0.0f;
-    p1Weapon2Timer = 0.0f;
+        p1HitStunTimer = 0.0f;
+        p1KnockbackTimer = 0.0f;
+        p1KnockbackDirX = 0.0f;
+        p1KnockbackSpeed = weaponKnockbackSpeed;
+        p1LastHitWasPunch = false;
+        p1InvulnTimer = 0.0f;
+        p1BlinkAccum = 0.0f;
+        drawP1Visible = true;
+        p1Weapon1Timer = 0.0f;
+        p1Weapon2Timer = 0.0f;
 
-    player1.SetWeapon1(nullptr);
-    player1.SetWeapon2(nullptr);
-    player1.SetActualWeapon(Weapon1);
-    player1.SetIsAttack(false);
-    p1Combat.ForceNeutralOnHitStun();
+        player1.SetWeapon1(nullptr);
+        player1.SetWeapon2(nullptr);
+        player1.SetActualWeapon(Weapon1);
+        player1.SetIsAttack(false);
+        p1Combat.ForceNeutralOnHitStun();
 
-    // P2: reposiciona y limpia armas, conservando vida y p2Energy
-    Player2Position = {rivalStartX, rivalStartY};
-    Player2OffSet1 = Player2Position;
-    Player2OffSet2 = Player2Position;
+        // P2: reposiciona y limpia armas, conservando vida y p2Energy
+        Player2Position = {rivalStartX, rivalStartY};
+        Player2OffSet1 = Player2Position;
+        Player2OffSet2 = Player2Position;
 
-    p2HitStunTimer = 0.0f;
-    p2KnockbackTimer = 0.0f;
-    p2KnockbackDirX = 0.0f;
-    p2KnockbackSpeed = weaponKnockbackSpeed;
-    p2LastHitWasPunch = false;
-    p2InvulnTimer = 0.0f;
-    p2BlinkAccum = 0.0f;
-    drawP2Visible = true;
-    p2Weapon1Timer = 0.0f;
-    p2Weapon2Timer = 0.0f;
+        p2HitStunTimer = 0.0f;
+        p2KnockbackTimer = 0.0f;
+        p2KnockbackDirX = 0.0f;
+        p2KnockbackSpeed = weaponKnockbackSpeed;
+        p2LastHitWasPunch = false;
+        p2InvulnTimer = 0.0f;
+        p2BlinkAccum = 0.0f;
+        drawP2Visible = true;
+        p2Weapon1Timer = 0.0f;
+        p2Weapon2Timer = 0.0f;
 
-    player2.SetWeapon1(nullptr);
-    player2.SetWeapon2(nullptr);
-    player2.SetActualWeapon(Weapon1);
-    player2.SetIsAttack(false);
-    p2Combat.ForceNeutralOnHitStun();
+        player2.SetWeapon1(nullptr);
+        player2.SetWeapon2(nullptr);
+        player2.SetActualWeapon(Weapon1);
+        player2.SetIsAttack(false);
+        p2Combat.ForceNeutralOnHitStun();
 
-    if (!esDosJugadores) {
-        enemyAI.ResetRound(rivalStartX, rivalStartY);
-    }
+        if (!esDosJugadores) {
+            enemyAI.ResetRound(rivalStartX, rivalStartY);
+        }
 
-    rollRandomPickup();
-    weaponPickup.Spawn(screenWidth, screenHeight, {PlayerPosition.x + 57.5f, PlayerPosition.y + 100.0f});
-    p1Combat.UpdateMoveNSRPlayer1();
-    p2Combat.UpdateMoveNSRPlayer1();
-};
+        rollRandomPickup();
+        weaponPickup.Spawn(screenWidth, screenHeight, {PlayerPosition.x + 57.5f, PlayerPosition.y + 100.0f});
+        p1Combat.UpdateMoveNSRPlayer1();
+        p2Combat.UpdateMoveNSRPlayer1();
+    };
 
     while (!WindowShouldClose())
     {
@@ -586,12 +597,12 @@ int main()
                 if (player1.GetActualWeapon() == Weapon1 && player1.GetWeapon2() != nullptr && p1Weapon2Timer > 0.0f)
                 {
                     player1.SetActualWeapon(Weapon2);
-                    p1Combat.ForceNeutralOnHitStun();
+                    p1Combat.OnWeaponSwapped();
                 }
                 else if (player1.GetActualWeapon() == Weapon2 && player1.GetWeapon1() != nullptr && p1Weapon1Timer > 0.0f)
                 {
                     player1.SetActualWeapon(Weapon1);
-                    p1Combat.ForceNeutralOnHitStun();
+                    p1Combat.OnWeaponSwapped();
                 }
             }
 
@@ -693,12 +704,12 @@ int main()
                     if (player2.GetActualWeapon() == Weapon1 && player2.GetWeapon2() != nullptr && p2Weapon2Timer > 0.0f)
                     {
                         player2.SetActualWeapon(Weapon2);
-                        p2Combat.ForceNeutralOnHitStun();
+                        p2Combat.OnWeaponSwapped();
                     }
                     else if (player2.GetActualWeapon() == Weapon2 && player2.GetWeapon1() != nullptr && p2Weapon1Timer > 0.0f)
                     {
                         player2.SetActualWeapon(Weapon1);
-                        p2Combat.ForceNeutralOnHitStun();
+                        p2Combat.OnWeaponSwapped();
                     }
                 }
             }
@@ -751,10 +762,10 @@ int main()
                 EquipPickupToPlayer(player2, &p2NeonSwordRed, &p2PlasmaPiercer, weaponPickup.GetType(), equipDuration, p2Weapon1Timer, p2Weapon2Timer);
             }
             else if (!esDosJugadores && !enemyAI.HasFullInventory() &&
-         weaponPickup.TryCollect({enemyAI.GetPosition().x, enemyAI.GetPosition().y, 115.0f, 200.0f}))
-{
-    enemyAI.EquipWeapon(weaponPickup.GetType(), equipDuration);
-}
+                     weaponPickup.TryCollect({enemyAI.GetPosition().x, enemyAI.GetPosition().y, 115.0f, 200.0f}))
+            {
+                enemyAI.EquipWeapon(weaponPickup.GetType(), equipDuration);
+            }
 
             bool isP1Stunned = (p1HitStunTimer > 0.0f || p1KnockbackTimer > 0.0f);
             if (isP1Stunned) p1Combat.RenderStunnedPose();
@@ -785,6 +796,7 @@ int main()
                 {
                     bool p1HitConnected = false;
                     bool p1HitWasPunch = false;
+                    bool p1HitWasSpecial = IsWeaponSpecialMove(p1Combat);
                     float p1GainedEnergy = 0.0f;
                     p1Combat.UpdatePlayerHitboxes(dt, p2Combat.GetPlayerHurtbox().GetRect(), [&](float dmg, float energyGain) {
                         if (dmg <= 1.0f) p1HitWasPunch = true;
@@ -810,7 +822,8 @@ int main()
                         }
                         else
                         {
-                            if (p2HitStunTimer <= 0.0f) p2HitStunTimer = playerHitStunDuration;
+                            float appliedStun = p1HitWasSpecial ? specialHitStunDuration : playerHitStunDuration;
+                            if (p2HitStunTimer < appliedStun) p2HitStunTimer = appliedStun;
                             p2InvulnTimer = 0.0f;
                             p2KnockbackTimer = 0.0f;
                             drawP2Visible = true;
@@ -823,6 +836,7 @@ int main()
                 {
                     bool p2HitConnected = false;
                     bool p2HitWasPunch = false;
+                    bool p2HitWasSpecial = IsWeaponSpecialMove(p2Combat);
                     float p2GainedEnergy = 0.0f;
                     p2Combat.UpdatePlayerHitboxes(dt, p1Combat.GetPlayerHurtbox().GetRect(), [&](float dmg, float energyGain) {
                         if (dmg <= 1.0f) p2HitWasPunch = true;
@@ -848,7 +862,8 @@ int main()
                         }
                         else
                         {
-                            if (p1HitStunTimer <= 0.0f) p1HitStunTimer = playerHitStunDuration;
+                            float appliedStun = p2HitWasSpecial ? specialHitStunDuration : playerHitStunDuration;
+                            if (p1HitStunTimer < appliedStun) p1HitStunTimer = appliedStun;
                             p1InvulnTimer = 0.0f;
                             p1KnockbackTimer = 0.0f;
                             drawP1Visible = true;
@@ -884,10 +899,12 @@ int main()
                 {
                     bool p1HitConnected = false;
                     bool p1HitWasPunch = false;
+                    bool p1HitWasSpecial = IsWeaponSpecialMove(p1Combat);
                     float p1GainedEnergy = 0.0f;
                     p1Combat.UpdatePlayerHitboxes(dt, botHurtbox, [&](float dmg, float energyGain) {
                         if (dmg <= 1.0f) p1HitWasPunch = true;
-                        enemyAI.ApplyHitFrom(p1Center.x, dmg, p1HitWasPunch, playerHitStunDuration);
+                        float appliedBotStun = p1HitWasPunch ? playerHitStunDuration : (p1HitWasSpecial ? specialHitStunDuration : playerHitStunDuration);
+                        enemyAI.ApplyHitFrom(p1Center.x, dmg, p1HitWasPunch, appliedBotStun);
                         p1GainedEnergy += energyGain;
                         p1HitConnected = true;
                     });
@@ -925,7 +942,7 @@ int main()
                         }
                         else
                         {
-                            if (p1HitStunTimer <= 0.0f) p1HitStunTimer = playerHitStunDuration;
+                            if (p1HitStunTimer < playerHitStunDuration) p1HitStunTimer = playerHitStunDuration;
                             p1InvulnTimer = 0.0f;
                             p1KnockbackTimer = 0.0f;
                             drawP1Visible = true;
@@ -1353,3 +1370,32 @@ int main()
     CloseWindow();
     return 0;
 }
+
+// ============================================================================
+// NOTAS DE IMPLEMENTACION: STUN DIFERENCIADO, CAMBIO DE ARMA Y RONDAS
+// ============================================================================
+// 1. Duracion de hitstun por tipo de golpe:
+//    - playerHitStunDuration  (0.80f): stun base para golpes de arma normales
+//      (y como fallback de puñetazo/ataques no especiales).
+//    - specialHitStunDuration (1.00f): stun aplicado cuando conecta un ataque
+//      especial de arma (CrimsonOrbit, NeonBurst o PP_Special1), dando 1.0s
+//      de inmovilidad al objetivo al impactar un especial.
+//    - IsWeaponSpecialMove(combat): helper que revisa el movimiento actual en
+//      CombatManager para identificar si es un especial de arma.
+//
+// 2. Cambio de arma manual durante el combate:
+//    - Al alternar arma con KEY_P (P1) o KEY_J (P2), se llama a
+//      OnWeaponSwapped() en lugar de ForceNeutralOnHitStun(), manteniendo el
+//      progreso de la cadena de combo si el jugador cambia de arma a mitad de
+//      la secuencia para buscar la extension de 2 armas.
+//    - Cuando expira el temporizador de un arma (p1Weapon1Timer, p1Weapon2Timer,
+//      p2Weapon1Timer, p2Weapon2Timer) o el combatiente recibe hitstun, se
+//      sigue usando ForceNeutralOnHitStun() para limpiar el estado.
+//
+// 3. Transiciones de ronda:
+//    - isRoundTransition y roundTransitionTimer mantienen la pantalla de
+//      "TIME OVER" entre rondas y bloquean la simulacion de combate y la
+//      pausa (KEY_SPACE) hasta que termina la transicion y llama a
+//      resetRoundState() (conservando vida y energia, y reseteando posiciones
+//      y armas).
+// ============================================================================

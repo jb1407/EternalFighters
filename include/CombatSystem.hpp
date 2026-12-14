@@ -80,6 +80,12 @@ private:
     Move* BufferedNext = nullptr;
     int SpecialCount = 0;
 
+    int ComboStep = 0;                  // 0: neutral, 1: N1, 2: N2, 3: Sp1, 4: N2_2, 5: Sp2, 6: N2_3 (ext), 7: Sp3 (final absoluto)
+    float ChainWindowTimer = 0.0f;      // 0.8s tras normales, 1.0s tras especiales
+    Weapon* LastSpecialWeapon = nullptr;
+    bool UsedTwoWeaponExtension = false;
+    bool AttackBufferedInCurrentMove = false;
+
 public:
     Combat() = delete;
     Combat(const Combat&) = delete;
@@ -114,6 +120,7 @@ public:
     const Hitbox& GetSwordHitbox() const;
 
     void ForceNeutralOnHitStun();
+    void OnWeaponSwapped();
     void RenderStunnedPose();
 
     void UpdatePlayerHurtbox();
