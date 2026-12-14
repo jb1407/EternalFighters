@@ -638,7 +638,7 @@ void EnemyAI::ApplyHitFrom(float attackerCenterX, float amount, bool isPunchHit,
     if (isPunchHit) {
         hitStunTimer = 0.0f;
         knockbackTimer = 0.15f;
-        invulnTimer = 2.5f;
+        invulnTimer = 1.0f;
         blinkAccum = 0.0f;
         drawVisible = true;
     } else {
@@ -705,7 +705,7 @@ void EnemyAI::Update(Vector2 targetPos, bool isTargetAttacking, int screenWidth,
         if (hitStunTimer <= 0.0f) {
             hitStunTimer = 0.0f;
             knockbackTimer = lastHitWasPunch ? 0.15f : 0.24f;
-            invulnTimer = 2.5f;
+            invulnTimer = 1.0f;
             blinkAccum = 0.0f;
             drawVisible = false;
         } else {

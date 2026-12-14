@@ -144,7 +144,7 @@ int main()
     const int maxRounds = 3;
     const float roundDuration = 60.0f;
     const float playerHitStunDuration = 0.80f;
-    const float postStunInvulnDuration = 2.50f;
+    const float postStunInvulnDuration = 1.0f;
     const float punchKnockbackDuration = 0.15f;
     const float punchKnockbackSpeed = 1350.0f;
     const float weaponKnockbackDuration = 0.24f;
