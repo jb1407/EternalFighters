@@ -723,7 +723,7 @@ void Combat::UpdateMoveNSRPlayer1()
             SaveBeforeOffset1 = PlayerPosition;
             SaveBeforeOffset2 = PlayerPosition;
             AnimTotalFrames = (CurrentMove->GetAnimation1() != nullptr) ? CurrentMove->GetAnimation1()->totalFrames : 0;
-            if (FlipX) { VisualSettingsP1(0, 0, 0, 5, {0, 0}, {-(float)GetScreenWidth() / 9.34f, 0.0f}, {0, 0}); }
+            if (FlipX) { VisualSettingsP1(0, 0, 0, 5, {0, 0}, {0.0f, 0.0f}, {0, 0}); }
             else { VisualSettingsP1(0, 0, 0, 5, {0, 0}, {-(float)GetScreenWidth() / 250.0f, 0.0f}, {0, 0}); }
             CurrentLayerFrame = PlayerCombat.GetAnimState().CurrentFrame1;
         }
@@ -1350,7 +1350,7 @@ void Combat::UpdateMoveNSRPlayer2()
         {
             SaveBeforePosition = Player2Position; SaveBeforeOffset1 = Player2Position; SaveBeforeOffset2 = Player2Position;
             AnimTotalFrames = (CurrentMove->GetAnimation1() != nullptr) ? CurrentMove->GetAnimation1()->totalFrames : 0;
-            if (FlipX) VisualSettingsP2(0, 0, 0, 5, {0, 0}, {-(float)GetScreenWidth() / 9.34f, 0.0f}, {0, 0});
+            if (FlipX) VisualSettingsP2(0, 0, 0, 5, {0, 0}, {0.0f, 0.0f}, {0, 0});
             else VisualSettingsP2(0, 0, 0, 5, {0, 0}, {-(float)GetScreenWidth() / 250.0f, 0.0f}, {0, 0});
             CurrentLayerFrame = PlayerCombat.GetAnimState().CurrentFrame1;
         }
