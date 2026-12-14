@@ -47,7 +47,7 @@ class Combat // Las animaciones tienen múltiples propiedades. Las mismas así c
     int DepthSwapEnd;
     bool FlipX;
     float Rotation;
-
+ 
     // Se maneja internamente
     int FrameCounterMove = 0; //Para ayudar a manejar las animaciones de forma externa
     int CancelFrame = 0; //individual para cada movimiento. Frame a partir del cual, se puede cancelar un movimiento
@@ -59,7 +59,7 @@ class Combat // Las animaciones tienen múltiples propiedades. Las mismas así c
     bool CurrentSpecialCounted = false;
     bool HasRecentSequence(const std::deque<DirEntry>& DB, int Count, InputDir D0, InputDir D1, InputDir D2 = None, InputDir D3 = None, InputDir D4 = None, InputDir D5 = None);
     void VisualSettingsP1(int, int,  float, int, Vector2, Vector2, Vector2);
-    void VisualSettingsP2(int, int, float, int, Vector2, Vector2, Vector2);
+    void VisualSettingsP2(int, int,  float, int, Vector2, Vector2, Vector2);
 
     bool MoveEndOrReset; // Maneja el finished o reseteo de la animación
     int FrameMoveEnd; // Indica en qué frame la animación  terminar (en caso de ser cancelable) -> creo que va a eliminarse
@@ -81,7 +81,6 @@ class Combat // Las animaciones tienen múltiples propiedades. Las mismas así c
     Move* LastSwordMove = nullptr;
     bool SwordHitApplied = false;
     bool PiercerHitApplied = false;
-    bool IsPlayer2 = false;
 
     public:
 
@@ -113,8 +112,11 @@ class Combat // Las animaciones tienen múltiples propiedades. Las mismas así c
     const Hitbox& GetPunchHitbox() const;
     const Hitbox& GetSwordHitbox() const;
 
-    void ForceNeutralOnHitStun();
-    void RenderStunnedPose();
+    void ForceNeutralOnHitStunP1();
+    void RenderStunnedPoseP1();
+
+    void ForceNeutralOnHitStunP2();
+    void RenderStunnedPoseP2();
 
     void UpdatePlayerHurtbox();
     void UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, const std::function<void(float)>& onDealDamage);
@@ -124,8 +126,6 @@ class Combat // Las animaciones tienen múltiples propiedades. Las mismas así c
     void UpdateMoveNSRPlayer1();
     void UpdateMovePPlayer1();
 
-    void SetIsPlayer2(bool val);
-    bool GetIsPlayer2() const;
     void UpdateMoveBasePlayer2();
     void UpdateMoveNSRPlayer2();
     void UpdateMovePPlayer2();
