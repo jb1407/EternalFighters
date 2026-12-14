@@ -1148,6 +1148,52 @@ void EnemyAI::RunMove(Move* targetMove, float dx, float dy) {
     }
 }
 
+void EnemyAI::ResetRound(float startX, float startY) {
+    if (aliveMagic != kAliveMagic) return;
+
+    CPUPosition = { startX, startY };
+    position = CPUPosition;
+    lastTargetPos = CPUPosition;
+    CPUOffSet1 = CPUPosition;
+    CPUOffSet2 = CPUPosition;
+    moveDir = { 0.0f, 0.0f };
+
+    currentAction = AIAction::IDLE;
+    reactionTimer = 0.0f;
+    actionDurationTimer = 0.0f;
+
+    UnequipWeapon();
+    hasActivePickup = false;
+    activePickupPos = { 0.0f, 0.0f };
+
+    hitStunTimer = 0.0f;
+    invulnTimer = 0.0f;
+    blinkAccum = 0.0f;
+    drawVisible = true;
+    knockbackDirX = 0.0f;
+    knockbackTimer = 0.0f;
+    currentKnockbackSpeed = 1450.0f;
+    lastHitWasPunch = false;
+
+    comboStage = 0;
+    lastSpearThrustPhase = 0;
+    attackHitApplied = false;
+    lastAttackAction = AIAction::IDLE;
+    attackHitbox.SetActive(false);
+    playerAttackCounter = 0;
+
+    depthSwapStart = 0;
+    depthSwapEnd = 0;
+    rotation = 0.0f;
+    flipX = false;
+
+    if (IsValidMove(moveSet.Standing)) {
+        cpuCombat.SetCurrentMove(moveSet.Standing);
+        cpuCombat.ExecuteMove(depthSwapStart, depthSwapEnd, flipX, rotation, true);
+        hasInitializedCombat = true;
+    }
+}
+
 void EnemyAI::ExecuteAction(AIAction action, Vector2 targetPos, float dt, int screenWidth, int screenHeight) {
     (void)dt;
     if (aliveMagic != kAliveMagic || !hasInitializedCombat) return;

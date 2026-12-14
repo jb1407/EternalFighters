@@ -149,6 +149,7 @@ public:
     AIAction EvaluateTree(Vector2 targetPos, bool isTargetAttacking,
                           bool hasPickupActive = false, Vector2 pickupPos = { 0.0f, 0.0f });
     void ExecuteAction(AIAction action, Vector2 targetPos, float dt, int screenWidth, int screenHeight);
+    void ResetRound(float startX, float startY);
 
     void TakeDamage(float amount);
     bool IsDead() const { return health <= 0.0f; }

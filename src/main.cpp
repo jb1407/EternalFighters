@@ -198,6 +198,9 @@ int main()
     float fightBannerTimer = 0.0f;
     bool matchEnded = false;
     int matchOutcome = 0; // 0: en curso, 1: gana P1, 2: gana P2 / Bot
+    bool isRoundTransition = false;
+    float roundTransitionTimer = 0.0f;
+    const float roundTransitionDuration = 4.0f; // entre 3 y 5 segundos
 
     int currentRound = 1;
     float roundTimer = roundDuration;
@@ -298,6 +301,71 @@ int main()
         p1Combat.UpdateMoveNSRPlayer1();
         p2Combat.UpdateMoveNSRPlayer1();
     };
+    auto resetRoundState = [&]() {
+    roundTimer = roundDuration;
+    isPaused = false;
+    isRoundTransition = false;
+    roundTransitionTimer = 0.0f;
+
+    isPreFightCountdown = true;
+    preFightTimer = 3.0f;
+    fightBannerTimer = 0.0f;
+
+    p1BotHitFlashTimer = 0.0f;
+
+    // P1: reposiciona y limpia armas, conservando vida y p1Energy
+    PlayerPosition = {p1StartX, p1StartY};
+    PlayerOffSet1 = PlayerPosition;
+    PlayerOffSet2 = PlayerPosition;
+
+    p1HitStunTimer = 0.0f;
+    p1KnockbackTimer = 0.0f;
+    p1KnockbackDirX = 0.0f;
+    p1KnockbackSpeed = weaponKnockbackSpeed;
+    p1LastHitWasPunch = false;
+    p1InvulnTimer = 0.0f;
+    p1BlinkAccum = 0.0f;
+    drawP1Visible = true;
+    p1Weapon1Timer = 0.0f;
+    p1Weapon2Timer = 0.0f;
+
+    player1.SetWeapon1(nullptr);
+    player1.SetWeapon2(nullptr);
+    player1.SetActualWeapon(Weapon1);
+    player1.SetIsAttack(false);
+    p1Combat.ForceNeutralOnHitStun();
+
+    // P2: reposiciona y limpia armas, conservando vida y p2Energy
+    Player2Position = {rivalStartX, rivalStartY};
+    Player2OffSet1 = Player2Position;
+    Player2OffSet2 = Player2Position;
+
+    p2HitStunTimer = 0.0f;
+    p2KnockbackTimer = 0.0f;
+    p2KnockbackDirX = 0.0f;
+    p2KnockbackSpeed = weaponKnockbackSpeed;
+    p2LastHitWasPunch = false;
+    p2InvulnTimer = 0.0f;
+    p2BlinkAccum = 0.0f;
+    drawP2Visible = true;
+    p2Weapon1Timer = 0.0f;
+    p2Weapon2Timer = 0.0f;
+
+    player2.SetWeapon1(nullptr);
+    player2.SetWeapon2(nullptr);
+    player2.SetActualWeapon(Weapon1);
+    player2.SetIsAttack(false);
+    p2Combat.ForceNeutralOnHitStun();
+
+    if (!esDosJugadores) {
+        enemyAI.ResetRound(rivalStartX, rivalStartY);
+    }
+
+    rollRandomPickup();
+    weaponPickup.Spawn(screenWidth, screenHeight, {PlayerPosition.x + 57.5f, PlayerPosition.y + 100.0f});
+    p1Combat.UpdateMoveNSRPlayer1();
+    p2Combat.UpdateMoveNSRPlayer1();
+};
 
     while (!WindowShouldClose())
     {
@@ -343,7 +411,7 @@ int main()
         }
 
         // --- SCREEN_GAME_PLAYING ---
-        if (!isPreFightCountdown && !matchEnded && IsKeyPressed(KEY_SPACE))
+        if (!isPreFightCountdown && !isRoundTransition && !matchEnded && IsKeyPressed(KEY_SPACE))
         {
             isPaused = !isPaused;
         }
@@ -377,7 +445,15 @@ int main()
 
         if (!isPaused && !matchEnded)
         {
-            if (isPreFightCountdown)
+            if (isRoundTransition)
+            {
+                roundTransitionTimer -= dt;
+                if (roundTransitionTimer <= 0.0f)
+                {
+                    resetRoundState(); // arranca la nueva ronda con 3, 2, 1, FIGHT!
+                }
+            }
+            else if (isPreFightCountdown)
             {
                 preFightTimer -= dt;
                 if (preFightTimer <= 0.0f)
@@ -394,7 +470,7 @@ int main()
             }
         }
 
-        bool canSimulateCombat = (!isPaused && !isPreFightCountdown && !matchEnded);
+        bool canSimulateCombat = (!isPaused && !isPreFightCountdown && !isRoundTransition && !matchEnded);
 
         if (canSimulateCombat)
         {
@@ -404,14 +480,12 @@ int main()
                 roundTimer -= dt;
                 if (roundTimer <= 0.0f)
                 {
+                    roundTimer = 0.0f;
                     if (currentRound < maxRounds)
                     {
                         currentRound++;
-                        roundTimer = roundDuration;
-                    }
-                    else
-                    {
-                        roundTimer = 0.0f;
+                        isRoundTransition = true;
+                        roundTransitionTimer = roundTransitionDuration;
                     }
                 }
             }
@@ -1081,7 +1155,34 @@ int main()
             );
         }
 
-        if (!isPaused && !matchEnded && (isPreFightCountdown || fightBannerTimer > 0.0f))
+        if (!isPaused && !matchEnded && isRoundTransition)
+        {
+            DrawRectangle(0, 0, screenWidth, screenHeight, BLACK);
+
+            const char* title = "TIME OVER";
+            const char* subtitle = TextFormat("ROUND %d", currentRound);
+            const char* timerText = TextFormat("%.1f", (roundTransitionTimer > 0.0f) ? roundTransitionTimer : 0.0f);
+
+            int titleFontSize = 68;
+            int subtitleFontSize = 30;
+            int timerFontSize = 38;
+
+            int titleX = screenWidth / 2 - MeasureText(title, titleFontSize) / 2;
+            int titleY = screenHeight / 2 - 115;
+
+            int subX = screenWidth / 2 - MeasureText(subtitle, subtitleFontSize) / 2;
+            int subY = screenHeight / 2 - 25;
+
+            int secX = screenWidth / 2 - MeasureText(timerText, timerFontSize) / 2;
+            int secY = screenHeight / 2 + 30;
+
+            DrawText(title, titleX + 3, titleY + 3, titleFontSize, (Color){0, 0, 0, 180});
+            DrawText(title, titleX, titleY, titleFontSize, (Color){245, 220, 40, 255});
+
+            DrawText(subtitle, subX, subY, subtitleFontSize, RAYWHITE);
+            DrawText(timerText, secX, secY, timerFontSize, GRAY);
+        }
+        else if (!isPaused && !matchEnded && (isPreFightCountdown || fightBannerTimer > 0.0f))
         {
             const char* callout = "FIGHT!";
             Color calloutColor = (Color){245, 220, 40, 255};
