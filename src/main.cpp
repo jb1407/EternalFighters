@@ -487,19 +487,37 @@ int main()
         {
             float rivalCurrentHealth = esDosJugadores ? static_cast<float>(player2.GetHealth()) : enemyAI.GetHealth();
             if (player1.GetHealth() > 0 && rivalCurrentHealth > 0.0f)
+{
+    roundTimer -= dt;
+    if (roundTimer <= 0.0f)
+    {
+        roundTimer = 0.0f;
+        if (currentRound < maxRounds)
+        {
+            currentRound++;
+            isRoundTransition = true;
+            roundTransitionTimer = roundTransitionDuration;
+        }
+        else
+        {
+            // Fin del último round por tiempo: gana quien tenga más vida restante
+            float p1FinalHealth = static_cast<float>(player1.GetHealth());
+            matchEnded = true;
+            fightBannerTimer = 0.0f;
+            drawP1Visible = true;
+            drawP2Visible = true;
+
+            if (p1FinalHealth >= rivalCurrentHealth)
             {
-                roundTimer -= dt;
-                if (roundTimer <= 0.0f)
-                {
-                    roundTimer = 0.0f;
-                    if (currentRound < maxRounds)
-                    {
-                        currentRound++;
-                        isRoundTransition = true;
-                        roundTransitionTimer = roundTransitionDuration;
-                    }
-                }
+                matchOutcome = 1; // Gana P1 (o desempate a favor de P1)
             }
+            else
+            {
+                matchOutcome = 2; // Gana P2 (en 2P) o Bot (en 1P)
+            }
+        }
+    }
+}
 
             // P1: stun (solo arma) -> expulsión -> invulnerabilidad + parpadeo desde el inicio del empuje
             if (p1HitStunTimer > 0.0f)
