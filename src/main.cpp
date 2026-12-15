@@ -828,10 +828,20 @@ int main()
                         p2Combat.ForceNeutralOnHitStun();
                         p2KnockbackDirX = (PlayerPosition.x <= Player2Position.x) ? 1.0f : -1.0f;
                         p2LastHitWasPunch = p1HitWasPunch;
-                        p2KnockbackSpeed = p1HitWasPunch ? punchKnockbackSpeed : weaponKnockbackSpeed;
 
-                        if (p1HitWasPunch)
+                        if (p1Combat.IsComboFinisherActive())
                         {
+                            p2HitStunTimer = 0.0f;
+                            p2KnockbackSpeed = weaponKnockbackSpeed * 1.65f;
+                            p2KnockbackTimer = weaponKnockbackDuration * 1.5f;
+                            p2InvulnTimer = postStunInvulnDuration;
+                            p2BlinkAccum = 0.0f;
+                            drawP2Visible = true;
+                            p1Combat.ConsumeComboFinisher();
+                        }
+                        else if (p1HitWasPunch)
+                        {
+                            p2KnockbackSpeed = punchKnockbackSpeed;
                             p2HitStunTimer = 0.0f;
                             p2KnockbackTimer = punchKnockbackDuration;
                             p2InvulnTimer = postStunInvulnDuration;
@@ -840,6 +850,7 @@ int main()
                         }
                         else
                         {
+                            p2KnockbackSpeed = weaponKnockbackSpeed;
                             float appliedStun = p1HitWasSpecial ? specialHitStunDuration : playerHitStunDuration;
                             if (p2HitStunTimer < appliedStun) p2HitStunTimer = appliedStun;
                             p2InvulnTimer = 0.0f;
@@ -868,10 +879,20 @@ int main()
                         p1Combat.ForceNeutralOnHitStun();
                         p1KnockbackDirX = (Player2Position.x <= PlayerPosition.x) ? 1.0f : -1.0f;
                         p1LastHitWasPunch = p2HitWasPunch;
-                        p1KnockbackSpeed = p2HitWasPunch ? punchKnockbackSpeed : weaponKnockbackSpeed;
 
-                        if (p2HitWasPunch)
+                        if (p2Combat.IsComboFinisherActive())
                         {
+                            p1HitStunTimer = 0.0f;
+                            p1KnockbackSpeed = weaponKnockbackSpeed * 1.65f;
+                            p1KnockbackTimer = weaponKnockbackDuration * 1.5f;
+                            p1InvulnTimer = postStunInvulnDuration;
+                            p1BlinkAccum = 0.0f;
+                            drawP1Visible = true;
+                            p2Combat.ConsumeComboFinisher();
+                        }
+                        else if (p2HitWasPunch)
+                        {
+                            p1KnockbackSpeed = punchKnockbackSpeed;
                             p1HitStunTimer = 0.0f;
                             p1KnockbackTimer = punchKnockbackDuration;
                             p1InvulnTimer = postStunInvulnDuration;
@@ -880,6 +901,7 @@ int main()
                         }
                         else
                         {
+                            p1KnockbackSpeed = weaponKnockbackSpeed;
                             float appliedStun = p2HitWasSpecial ? specialHitStunDuration : playerHitStunDuration;
                             if (p1HitStunTimer < appliedStun) p1HitStunTimer = appliedStun;
                             p1InvulnTimer = 0.0f;
@@ -930,6 +952,12 @@ int main()
                     {
                         p1BotHitCount++;
                         p1BotHitFlashTimer = 0.35f;
+
+                        if (p1Combat.IsComboFinisherActive())
+                        {
+                            enemyAI.ApplyHitFrom(p1Center.x, 0.0f, true, 0.0f);
+                            p1Combat.ConsumeComboFinisher();
+                        }
 
                         if (p1Energy < maxEnergy) { p1Energy += p1GainedEnergy; if (p1Energy >= maxEnergy) { p1Energy = maxEnergy; p1UltimateReady = true; } }
                     }

@@ -86,6 +86,12 @@ private:
     bool UsedTwoWeaponExtension = false;
     bool AttackBufferedInCurrentMove = false;
 
+    bool ComboFinisherTriggered = false;
+    float ComboRecoveryTimer = 0.0f;
+    float NormalChainCooldownTimer = 0.0f;
+
+
+
 public:
     Combat() = delete;
     Combat(const Combat&) = delete;
@@ -129,6 +135,11 @@ public:
     void DrawPlayer(bool drawStunned);
     void UpdateMoveBasePlayer1();
     void UpdateMoveNSRPlayer1();
+
+    bool IsComboFinisherActive() const { return ComboFinisherTriggered; }
+    bool IsInComboRecovery() const { return ComboRecoveryTimer > 0.0f; }
+    void ConsumeComboFinisher() { ComboFinisherTriggered = false; }
+
 };
 
 #endif
