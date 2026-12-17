@@ -162,6 +162,12 @@ void EnemyAI::ResetMatch(float startX, float startY, Difficulty diff) {
     rotation = 0.0f;
     flipX = false;
 
+    shieldEnergy = maxShieldEnergy;
+    shieldCap = maxShieldEnergy;
+    shieldCapTimer = 0.0f;
+    isShielding = false;
+    shieldRegenDelay = 0.0f;
+
     if (IsValidMove(moveSet.Standing)) {
         cpuCombat.SetCurrentMove(moveSet.Standing);
         cpuCombat.ExecuteMove(depthSwapStart, depthSwapEnd, flipX, rotation, true);
@@ -227,8 +233,8 @@ Move* EnemyAI::GetMoveForAction(AIAction action) const {
     return IsValidMove(candidate) ? candidate : nullptr;
 }
 
-void EnemyAI::SelectWeaponByDistance(float distanceToTarget) {
-    SyncActiveWeaponState();
+void EnemyAI::SelectWeaponByDistance(float distanceToTarget, bool targetInHitStun) {
+   SyncActiveWeaponState();
     if (!hasWeapon) {
         currentWeapon = nullptr;
         return;
@@ -246,12 +252,24 @@ void EnemyAI::SelectWeaponByDistance(float distanceToTarget) {
             Weapon* swordSlotPtr = w1IsSpear ? weapon2Ptr : weapon1Ptr;
             Weapon* chosen = (distanceToTarget > swordPreferredRange) ? spearSlotPtr : swordSlotPtr;
 
-            if (chosen == weapon2Ptr) {
-                activeWeaponSlot = 2;
+            int desiredSlot = (chosen == weapon2Ptr) ? 2 : 1;
+            if (desiredSlot != activeWeaponSlot) {
+                // Solo consume 1 espacio si el rival está en hitstun (en medio del combo)
+                if (targetInHitStun) {
+                    if (weaponSwapCharges < 1.0f) {
+                        desiredSlot = activeWeaponSlot; // No alcanza para cambiar en combo
+                    } else {
+                        weaponSwapCharges -= 1.0f;
+                        if (weaponSwapCharges < 0.0f) weaponSwapCharges = 0.0f;
+                    }
+                }
+                activeWeaponSlot = desiredSlot;
+            }
+
+            if (activeWeaponSlot == 2) {
                 currentWeapon = weapon2Ptr;
                 weaponTimer = weapon2Timer;
             } else {
-                activeWeaponSlot = 1;
                 currentWeapon = weapon1Ptr;
                 weaponTimer = weapon1Timer;
             }
@@ -663,6 +681,35 @@ void EnemyAI::Update(Vector2 targetPos, bool isTargetAttacking, int screenWidth,
     hasActivePickup = hasPickupActive;
     activePickupPos = pickupPos;
 
+    // Actualización de tope recortado (15s) y recarga lenta del escudo de 3 segmentos
+    if (shieldCapTimer > 0.0f) {
+        shieldCapTimer -= dt;
+        if (shieldCapTimer < 0.0f) shieldCapTimer = 0.0f;
+    } else if (shieldCap < maxShieldEnergy) {
+        shieldCap = std::min(maxShieldEnergy, shieldCap + 12.0f * dt);
+    }
+
+    if (isShielding) {
+        shieldEnergy -= 4.5f * dt;
+        shieldRegenDelay = 1.2f;
+        if (shieldEnergy <= 0.0f) {
+            shieldEnergy = 0.0f;
+            isShielding = false;
+            hitStunTimer = 3.0f; // Rotura de escudo: stun de 3 segundos
+            shieldRegenDelay = 2.0f;
+        }
+    } else if (shieldRegenDelay > 0.0f) {
+        shieldRegenDelay -= dt;
+        if (shieldRegenDelay < 0.0f) shieldRegenDelay = 0.0f;
+    } else if (hitStunTimer <= 0.0f && shieldEnergy < shieldCap) {
+        shieldEnergy = std::min(shieldCap, shieldEnergy + 7.5f * dt);
+    }
+
+    if (normalComboCooldownTimer > 0.0f) {
+        normalComboCooldownTimer -= dt;
+        if (normalComboCooldownTimer < 0.0f) normalComboCooldownTimer = 0.0f;
+    }
+
     bool slotExpired = false;
     if (weapon1Ptr != nullptr && weapon1Timer > 0.0f) {
         weapon1Timer -= dt;
@@ -700,19 +747,26 @@ void EnemyAI::Update(Vector2 targetPos, bool isTargetAttacking, int screenWidth,
     }
 
     if (hitStunTimer > 0.0f) {
-        hitStunTimer -= dt;
-        drawVisible = true;
-        if (hitStunTimer <= 0.0f) {
-            hitStunTimer = 0.0f;
-            knockbackTimer = lastHitWasPunch ? 0.15f : 0.24f;
-            invulnTimer = 1.0f;
-            blinkAccum = 0.0f;
-            drawVisible = false;
-        } else {
-            currentAction = AIAction::IDLE;
-            attackHitbox.SetActive(false);
-            RunMove(moveSet.Standing, 0.0f, 0.0f);
-            return;
+        // Si está recibiendo un combo y tiene al menos 1/3 de escudo, puede usar el "cambiazo" para escapar detrás
+        if (shieldEnergy >= (maxShieldEnergy / 3.0f) && (std::rand() % 100) < 6) {
+            TryComboEscapeBehind(targetPos, screenWidth, screenHeight);
+        }
+
+        if (hitStunTimer > 0.0f) {
+            hitStunTimer -= dt;
+            drawVisible = true;
+            if (hitStunTimer <= 0.0f) {
+                hitStunTimer = 0.0f;
+                knockbackTimer = lastHitWasPunch ? 0.15f : 0.24f;
+                invulnTimer = 1.0f;
+                blinkAccum = 0.0f;
+                drawVisible = false;
+            } else {
+                currentAction = AIAction::IDLE;
+                attackHitbox.SetActive(false);
+                RunMove(moveSet.Standing, 0.0f, 0.0f);
+                return;
+            }
         }
     }
 
@@ -768,11 +822,11 @@ void EnemyAI::Update(Vector2 targetPos, bool isTargetAttacking, int screenWidth,
             CPUPosition.y + size.y * 0.5f
         };
 
-        // Solo permitir cambiar de arma cuando NO esté ejecutando un ataque
         if (hasWeapon && comboStage == 0 && !IsAttackAction(currentAction)) {
-            SelectWeaponByDistance(DistanceBetween(enemyCenter, targetPos));
+            SelectWeaponByDistance(DistanceBetween(enemyCenter, targetPos), isTargetAttacking);
         }
 
+        AIAction prevAction = currentAction;
         AIAction nextAction = EvaluateTree(targetPos, isTargetAttacking, hasActivePickup, activePickupPos);
         bool isWeaponAction = (nextAction == AIAction::ATTACK_LIGHT ||
                                nextAction == AIAction::ATTACK_HEAVY ||
@@ -785,20 +839,39 @@ void EnemyAI::Update(Vector2 targetPos, bool isTargetAttacking, int screenWidth,
             comboStage = 0;
         }
 
-        bool isSpecialFinisherFromHeavy = (currentAction == AIAction::ATTACK_HEAVY) &&
+        bool isSpecialFinisherFromHeavy = (prevAction == AIAction::ATTACK_HEAVY) &&
                                           (nextAction == AIAction::SPECIAL_1 || nextAction == AIAction::SPECIAL_2);
-        if (IsAttackAction(currentAction) && IsAttackAction(nextAction) && !attackHitApplied && !isSpecialFinisherFromHeavy) {
+        if (IsAttackAction(prevAction) && IsAttackAction(nextAction) && !attackHitApplied && !isSpecialFinisherFromHeavy) {
             nextAction = AIAction::IDLE;
             comboStage = 0;
         }
 
-        Move* prevMove = GetMoveForAction(currentAction);
+        const bool wasNormal = (prevAction == AIAction::ATTACK_PUNCH ||
+                                prevAction == AIAction::ATTACK_LIGHT ||
+                                prevAction == AIAction::ATTACK_HEAVY);
+        const bool isNextNormal = (nextAction == AIAction::ATTACK_PUNCH ||
+                                   nextAction == AIAction::ATTACK_LIGHT ||
+                                   nextAction == AIAction::ATTACK_HEAVY);
+        const bool isNextSpecial = (nextAction == AIAction::SPECIAL_1 ||
+                                    nextAction == AIAction::SPECIAL_2);
+
+        Move* prevMove = GetMoveForAction(prevAction);
         Move* nextMove = GetMoveForAction(nextAction);
-        if (comboStage >= 2 && prevMove != nullptr && nextMove != nullptr) {
-            if (!prevMove->CanChainInto(nextMove->GetAtName())) {
-                nextAction = AIAction::IDLE;
-                comboStage = 0;
+        const bool chainAllowed = (prevMove != nullptr && nextMove != nullptr &&
+                                   nextAction != AIAction::ATTACK_LIGHT &&
+                                   prevMove->CanChainInto(nextMove->GetAtName()));
+
+        if (IsAttackAction(prevAction) && IsAttackAction(nextAction) && !chainAllowed) {
+            nextAction = AIAction::IDLE;
+            comboStage = 0;
+            if (wasNormal) {
+                normalComboCooldownTimer = 0.75f;
             }
+        } else if (normalComboCooldownTimer > 0.0f && isNextNormal) {
+            nextAction = AIAction::IDLE;
+            comboStage = 0;
+        } else if (wasNormal && !isNextNormal && !isNextSpecial) {
+            normalComboCooldownTimer = 0.75f;
         }
 
         if (isWeaponAction && GetMoveForAction(nextAction) == nullptr) {
@@ -807,6 +880,7 @@ void EnemyAI::Update(Vector2 targetPos, bool isTargetAttacking, int screenWidth,
         }
 
         currentAction = nextAction;
+        isShielding = (currentAction == AIAction::BLOCK && shieldEnergy > 1.0f);
         reactionTimer = 0.0f;
 
         if (currentAction == AIAction::SEEK_PICKUP) {
@@ -827,13 +901,13 @@ void EnemyAI::Update(Vector2 targetPos, bool isTargetAttacking, int screenWidth,
             actionDurationTimer = isSpearEquipped ? 0.65f : 0.35f;
         } else if (currentAction == AIAction::SPECIAL_1 || currentAction == AIAction::SPECIAL_2) {
             comboStage = 0;
+            normalComboCooldownTimer = 0.0f;
             lastSpearThrustPhase = 0;
             actionDurationTimer = isSpearEquipped ? 0.85f : 0.55f;
         } else if (currentAction == AIAction::RETREAT || currentAction == AIAction::BLOCK) {
             comboStage = 0;
             lastSpearThrustPhase = 0;
             attackHitApplied = false;
-            currentAction = AIAction::RETREAT;
             actionDurationTimer = 0.35f;
         } else if (currentAction == AIAction::DASH_FORWARD) {
             comboStage = 0;
@@ -861,7 +935,6 @@ void EnemyAI::Update(Vector2 targetPos, bool isTargetAttacking, int screenWidth,
 
     ExecuteAction(currentAction, targetPos, dt, screenWidth, screenHeight);
 }
-
 void EnemyAI::ClampToScreen(int screenWidth, int screenHeight) {
     if (CPUPosition.x < 0.0f) CPUPosition.x = 0.0f;
     if (CPUPosition.y < 0.0f) CPUPosition.y = 0.0f;
@@ -904,6 +977,10 @@ void EnemyAI::ConfigureWeaponVisuals(Move* mv) {
             depthSwapEnd = 999;
             applyLayerOffset(CPUOffSet1, 0.0f, 0.0f, -50.0f, 0.0f);
         } else if (mv == activeSet.Special1) {
+            depthSwapStart = 0;
+            depthSwapEnd = 999;
+            applyLayerOffset(CPUOffSet1, 0.0f, 0.0f, -50.0f, 0.0f);
+        } else if (mv == activeSet.Special2) {
             depthSwapStart = 0;
             depthSwapEnd = 999;
             applyLayerOffset(CPUOffSet1, 0.0f, 0.0f, -50.0f, 0.0f);
@@ -1019,7 +1096,7 @@ void EnemyAI::UpdateAttackHitbox(Vector2 targetCenter) {
             gapX = 0.0f;
             windowActive = true;
         }
-    } else if (IsUsingCrimsonOrbit() || IsUsingNeonBurst()) {
+    } else if (IsUsingCrimsonOrbit() || IsUsingNeonBurst() || currentAction == AIAction::SPECIAL_2) {
         centerOnEnemy = true;
         w = 240.0f;
         h = 220.0f;
@@ -1158,6 +1235,8 @@ void EnemyAI::ResetRound(float startX, float startY) {
     CPUOffSet2 = CPUPosition;
     moveDir = { 0.0f, 0.0f };
 
+    health = maxHealth;
+
     currentAction = AIAction::IDLE;
     reactionTimer = 0.0f;
     actionDurationTimer = 0.0f;
@@ -1186,6 +1265,12 @@ void EnemyAI::ResetRound(float startX, float startY) {
     depthSwapEnd = 0;
     rotation = 0.0f;
     flipX = false;
+
+    shieldEnergy = maxShieldEnergy;
+    shieldCap = maxShieldEnergy;
+    shieldCapTimer = 0.0f;
+    isShielding = false;
+    shieldRegenDelay = 0.0f;
 
     if (IsValidMove(moveSet.Standing)) {
         cpuCombat.SetCurrentMove(moveSet.Standing);
@@ -1449,3 +1534,55 @@ void EnemyAI::TakeDamage(float amount) {
     health -= finalDamage;
     if (health < 0.0f) health = 0.0f;
 }
+
+bool EnemyAI::TryComboEscapeBehind(Vector2 targetPos, int screenWidth, int screenHeight) {
+    const float thirdCost = maxShieldEnergy / 3.0f;
+    if (hitStunTimer <= 0.0f || shieldEnergy < thirdCost) return false;
+
+    shieldEnergy -= thirdCost;
+    shieldCap = std::min(shieldCap, shieldEnergy);
+    shieldCapTimer = 15.0f;
+    shieldRegenDelay = 1.5f;
+
+    bool targetIsLeft = (targetPos.x < CPUPosition.x + size.x * 0.5f);
+    float behindOffset = targetIsLeft ? -130.0f : 130.0f;
+    CPUPosition.x = targetPos.x + behindOffset - size.x * 0.5f;
+    CPUPosition.y = targetPos.y - size.y * 0.5f;
+    ClampToScreen(screenWidth, screenHeight);
+
+    flipX = (targetPos.x < CPUPosition.x + size.x * 0.5f);
+    hitStunTimer = 0.0f;
+    knockbackTimer = 0.0f;
+    invulnTimer = 0.25f;
+    isShielding = false;
+    currentAction = AIAction::IDLE;
+    comboStage = 0;
+    ResetVisualOffsets();
+    return true;
+}
+float EnemyAI::GetWeaponSwapCharges() const { return weaponSwapCharges; }
+float EnemyAI::GetMaxWeaponSwapCharges() const { return maxWeaponSwapCharges; }
+
+void EnemyAI::AddSwapChargeFromDamage(float energyGain) {
+        float gain = energyGain * 1.10f * 0.05f;
+        weaponSwapCharges += gain;
+        if (weaponSwapCharges > maxWeaponSwapCharges) weaponSwapCharges = maxWeaponSwapCharges;
+    }
+
+bool EnemyAI::TrySwapWeaponSlot(bool targetIsInHitStun) {
+        if (!hasWeapon) return false;
+        int nextSlot = (activeWeaponSlot == 1) ? 2 : 1;
+        bool nextValid = (nextSlot == 2)
+            ? (weapon2Ptr != nullptr && weapon2Timer > 0.0f && IsValidMove(weapon2Ptr->GetMoveSet().Normal1))
+            : (weapon1Ptr != nullptr && weapon1Timer > 0.0f && IsValidMove(weapon1Ptr->GetMoveSet().Normal1));
+        if (!nextValid) return false;
+
+        if (targetIsInHitStun) {
+            if (weaponSwapCharges < 1.0f) return false;
+            weaponSwapCharges -= 1.0f;
+            if (weaponSwapCharges < 0.0f) weaponSwapCharges = 0.0f;
+        }
+        activeWeaponSlot = nextSlot;
+        SyncActiveWeaponState();
+        return true;
+    }

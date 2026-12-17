@@ -90,6 +90,9 @@ private:
     float ComboRecoveryTimer = 0.0f;
     float NormalChainCooldownTimer = 0.0f;
 
+    bool IsShielding = false;
+    float LastPunchPressTime = -10.0f;
+    float LastBackwardPressTime = -10.0f;
 
 
 public:
@@ -139,7 +142,17 @@ public:
     bool IsComboFinisherActive() const { return ComboFinisherTriggered; }
     bool IsInComboRecovery() const { return ComboRecoveryTimer > 0.0f; }
     void ConsumeComboFinisher() { ComboFinisherTriggered = false; }
-
+    
+    bool IsShieldActive() const { return IsShielding; }
+    void SetShieldActive(bool active) {
+        IsShielding = active;
+        if (active) {
+            IsBackward = false;
+            P->SetIsAttack(false);
+        }
+    }
+    void TriggerDirectionalBackwardInShield(bool moveLeft, bool moveRight, bool moveUp, bool moveDown);
+    void DrawShieldBubble(Color bubbleColor, float shieldRatio) const;
 };
 
 #endif

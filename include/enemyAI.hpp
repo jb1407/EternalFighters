@@ -70,6 +70,7 @@ private:
     float reactionTimer = 0.0f;
     float reactionDelay = 0.25f;
     float actionDurationTimer = 0.0f;
+    float normalComboCooldownTimer = 0.0f;
 
     // Estado de inventario de dos ranuras, temporizadores y pickup en el campo
     bool hasWeapon = false;
@@ -107,6 +108,8 @@ private:
     int lastSpearThrustPhase = 0;
     unsigned int aliveMagic = 0;
     bool hasInitializedCombat = false;
+    float weaponSwapCharges = 2.0f;
+    const float maxWeaponSwapCharges = 2.0f;
 
     Hitbox attackHitbox{ 0.0f, 0.0f, 200.0f, 35.0f, false };
     bool attackHitApplied = false;
@@ -120,6 +123,13 @@ private:
     float rotation = 0.0f;
     bool flipX = false;
 
+    float shieldEnergy = 100.0f;
+    const float maxShieldEnergy = 100.0f;
+    float shieldCap = 100.0f;
+    float shieldCapTimer = 0.0f;
+    bool isShielding = false;
+    float shieldRegenDelay = 0.0f;
+
     MTreeNode<DecisionKey>* decisionTreeRoot = nullptr;
 
     void ApplyDifficultyStats(Difficulty diff);
@@ -132,12 +142,13 @@ private:
 
     bool IsAttackAction(AIAction action) const;
     Move* GetMoveForAction(AIAction action) const;
-    void SelectWeaponByDistance(float distanceToTarget);
+    void SelectWeaponByDistance(float distanceToTarget, bool targetInHitStun);
     void ClampToScreen(int screenWidth, int screenHeight);
     void ConfigureWeaponVisuals(Move* mv);
     void ResetVisualOffsets();
     void RunMove(Move* targetMove, float dx, float dy);
     void FaceTarget(Vector2 targetPos);
+    
 
 public:
     EnemyAI(float startX, float startY, AssetManager& assets, Difficulty diff = Difficulty::MEDIUM);
@@ -220,6 +231,18 @@ public:
 
     const Hitbox& GetAttackHitbox() const { return attackHitbox; }
     void DrawAttackHitbox(Color color = ORANGE) const { attackHitbox.Draw(color); }
+
+    float GetWeaponSwapCharges() const;
+    float GetMaxWeaponSwapCharges() const;
+    void AddSwapChargeFromDamage(float energyGain);
+    bool TrySwapWeaponSlot(bool targetIsInHitStun);
+
+    float GetShieldEnergy() const { return shieldEnergy; }
+    float GetMaxShieldEnergy() const { return maxShieldEnergy; }
+    float GetShieldCap() const { return shieldCap; }
+    float GetShieldCapTimer() const { return shieldCapTimer; }
+    bool IsShielding() const { return isShielding; }
+    bool TryComboEscapeBehind(Vector2 targetPos, int screenWidth, int screenHeight);
 };
 
 #endif

@@ -94,6 +94,7 @@ void LoadAssetsToTable(AssetManager& manager)
     Img = LoadImage("assets/sprites/character/Weapons/NSR/NSR_Ultimate(Cinematic).png");
     manager.insert("NSR_Ultimate(Cinematic)", LoadAsset(Img, 44, 2, 1.5f));
 
+    //Plasma Piercer
     Img = LoadImage("assets/sprites/character/Weapons/PlasmaPiercer/PlasmaPiercer.png");
     manager.insert("PlasmaPiercer", LoadAsset(Img, 1, 1, 0.5f));
 
@@ -113,7 +114,13 @@ void LoadAssetsToTable(AssetManager& manager)
     manager.insert("PP_Special1(Character)", LoadAsset(Img, 16, 2, 1.0f));
 
     Img = LoadImage("assets/sprites/character/Weapons/PlasmaPiercer/PP_Special1(PP).png");
-    manager.insert("PP_Special1(PP)", LoadAsset(Img, 16, 2, 1.3f));
+    manager.insert("PP_Special1(PP)", LoadAsset(Img, 16, 2, 0.5f));
+
+    Img = LoadImage("assets/sprites/character/Weapons/PlasmaPiercer/PP_Special2(Character).png");
+    manager.insert("PP_Special2(Character)", LoadAsset(Img, 9, 2, 1.0f));
+
+    Img = LoadImage("assets/sprites/character/Weapons/PlasmaPiercer/PP_Special2(PP).png");
+    manager.insert("PP_Special2(PP)", LoadAsset(Img, 17, 2, 0.5f));
 }
 
 Animation LoadAsset(Image& img, int TextureFrames, int FrameSpeed, float ScaleModifier)

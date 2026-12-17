@@ -39,6 +39,7 @@ MoveSetWeapons MoveSetData::NeonSwordRedMoves(AssetManager& AssetManager, Vector
     RotaryCut->AddAllowedFollowUp("CrimsonOrbit");
     RotaryCut->AddAllowedFollowUp("NeonBurst");
     RotaryCut->AddAllowedFollowUp("PP_Special1");
+    RotaryCut->AddAllowedFollowUp("PP_Special2");
 
     CrimsonOrbit->AddAllowedFollowUp("RotaryCut");
     CrimsonOrbit->AddAllowedFollowUp("PP_Normal2");
@@ -62,23 +63,29 @@ MoveSetWeapons MoveSetData::PlasmaPiercerMoves(AssetManager& AssetManager, Vecto
     Move* PP_Normal1 = new Move("PP_Normal1", AssetManager.Search("PP_Normal1(Character)"), AssetManager.Search("PP_Normal1(PP)"), nullptr, V1, V2, nullptr);
     Move* PP_Normal2 = new Move("PP_Normal2", AssetManager.Search("PP_Normal2(Character)"), AssetManager.Search("PP_Normal2(PP)"), nullptr, V1, V2, nullptr);
     Move* PP_Special1 = new Move("PP_Special1", AssetManager.Search("PP_Special1(Character)"), AssetManager.Search("PP_Special1(PP)"), nullptr, V1, V2, nullptr);
+    Move* PP_Special2 = new Move("PP_Special2", AssetManager.Search("PP_Special2(Character)"), AssetManager.Search("PP_Special2(PP)"), nullptr, V1, V2, nullptr);
 
     // Encadenamientos misma arma y cruzados con NeonSwordRed
     PP_Normal1->AddAllowedFollowUp("PP_Normal2");
     PP_Normal1->AddAllowedFollowUp("RotaryCut");
 
     PP_Normal2->AddAllowedFollowUp("PP_Special1");
+    PP_Normal2->AddAllowedFollowUp("PP_Special2");
     PP_Normal2->AddAllowedFollowUp("CrimsonOrbit");
     PP_Normal2->AddAllowedFollowUp("NeonBurst");
 
     PP_Special1->AddAllowedFollowUp("PP_Normal2");
     PP_Special1->AddAllowedFollowUp("RotaryCut");
 
+    PP_Special2->AddAllowedFollowUp("PP_Normal2");
+    PP_Special2->AddAllowedFollowUp("RotaryCut");
+
     AllMoves.push_back(PP_Normal1);
     AllMoves.push_back(PP_Normal2);
     AllMoves.push_back(PP_Special1);
+    AllMoves.push_back(PP_Special2);
 
-    return MoveSetWeapons{PP_Normal1, PP_Normal2, PP_Special1, nullptr, nullptr};
+    return MoveSetWeapons{PP_Normal1, PP_Normal2, PP_Special1, PP_Special2, nullptr};
 }
 
 MoveSetData::~MoveSetData()
@@ -493,6 +500,54 @@ void Combat::UpdateMoveBasePlayer1()
     const bool moveUp    = IsKeyDown(Controls.up);
     const bool moveDown  = IsKeyDown(Controls.down);
 
+    float now = (float)GetTime();
+    if (IsKeyPressed(Controls.punch))    LastPunchPressTime = now;
+    if (IsKeyPressed(Controls.backward)) LastBackwardPressTime = now;
+
+    const float simultaneousWindow = 0.16f;
+    bool pressedTogether =
+        ((IsKeyPressed(Controls.punch) && (now - LastBackwardPressTime) <= simultaneousWindow) ||
+         (IsKeyPressed(Controls.backward) && (now - LastPunchPressTime) <= simultaneousWindow));
+
+    if (pressedTogether && !IsShielding && P->GetShieldEnergy() > 0)
+    {
+        IsShielding = true;
+        IsBackward = false;
+        P->SetIsAttack(false);
+        Move* standing = base.Standing;
+        if (standing != nullptr)
+        {
+            PlayerCombat.SetCurrentMove(standing);
+        }
+        return;
+    }
+
+    if (IsShielding)
+    {
+        if (moveLeft || moveRight || moveUp || moveDown || IsKeyPressed(Controls.backward))
+        {
+            TriggerDirectionalBackwardInShield(moveLeft, moveRight, moveUp, moveDown);
+            return;
+        }
+        if (IsKeyPressed(Controls.weaponAttack) || IsKeyPressed(Controls.punch))
+        {
+            IsShielding = false;
+        }
+        else
+        {
+            Move* standing = base.Standing;
+            if (standing != nullptr)
+            {
+                PlayerCombat.SetCurrentMove(standing);
+                if (PlayerCombat.ValidateMove())
+                {
+                    PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, false, false, true);
+                }
+            }
+            return;
+        }
+    }
+    
     // Evita que P->GetIsAttack() quede colgado si ya no está ejecutando Punch ni BackWard
     if (P->GetIsAttack() && current != base.Punch && current != base.BackWard)
     {
@@ -651,7 +706,7 @@ void Combat::UpdateMoveNSRPlayer1()
 {
     static const float normalChainWindow = 0.80f;      // Base para normales (0.8s)
     static const float specialChainWindow = 1.00f;     // Tras detectar/ejecutar un especial (1.0s)
-    static const float normalRechainCooldown = 0.75f;  // Cooldown tras Normal2 sin especial (ajustable)
+    static const float normalRechainCooldown = 0.75f;  // Cooldown tras Normal2 sin especial o encadenamiento inválido
     static const float finisherRecoveryTime = 1.50f;   // Tiempo sin poder atacar tras rematar el combo
     static const int cancelPercent = 50;
 
@@ -756,6 +811,7 @@ void Combat::UpdateMoveNSRPlayer1()
     }
 
     MoveSetWeapons nsr = activeWeapon->GetMoveSet();
+    const bool isPlasmaPiercer = (activeWeapon->GetWeaponName() == "PlasmaPiercer");
     float now = (float)GetTime();
 
     if (ChainWindowTimer > 0.0f)
@@ -798,7 +854,7 @@ void Combat::UpdateMoveNSRPlayer1()
     auto isSpecialMove = [&](Move* mv) -> bool {
         if (mv == nullptr) return false;
         const std::string name = mv->GetAtName();
-        return (name == "CrimsonOrbit" || name == "NeonBurst" || name == "PP_Special1");
+        return (name == "CrimsonOrbit" || name == "NeonBurst" || name == "PP_Special1" || name == "PP_Special2");
     };
 
     auto isNormal1Move = [&](Move* mv) -> bool {
@@ -814,6 +870,13 @@ void Combat::UpdateMoveNSRPlayer1()
     };
 
     auto resolveSpecialFromBuffer = [&]() -> Move* {
+        if (isPlasmaPiercer)
+        {
+            // Misma combinación que NeonBurst (1, 2, 1 = Adelante, Atrás, Adelante) para PP_Special2
+            if (hasSequence(1, 2, 1) && nsr.Special2 != nullptr) return nsr.Special2;
+            if (hasSequence(1, 3, 1) && nsr.Special1 != nullptr) return nsr.Special1;
+            return nullptr;
+        }
         if (hasSequence(1, 3, 1) && nsr.Special1 != nullptr) return nsr.Special1;
         if (hasSequence(1, 2, 1) && nsr.Special2 != nullptr) return nsr.Special2;
         return nullptr;
@@ -853,6 +916,13 @@ void Combat::UpdateMoveNSRPlayer1()
             DepthSwapEnd   = 999;
             applyLayerOffset(*OffSet1Ptr, 0.0f, 0.0f, -50.0f, 0.0f);
         }
+        else if (moveName == "PP_Special2")
+        {
+            DepthSwapStart = 0;
+            DepthSwapEnd   = 999;
+            applyLayerOffset(*OffSet1Ptr, 0.0f, 0.0f, -50.0f, 0.0f);
+            applyLayerOffset(*OffSet2Ptr, 0.0f, 0.0f, -50.0f, 0.0f);
+        }
         else if (moveName == "Thrust")
         {
             DepthSwapStart = 0;
@@ -887,37 +957,43 @@ void Combat::UpdateMoveNSRPlayer1()
         }
     };
 
+    auto isValidChain = [&](Move* from, Move* to) -> bool {
+        if (from == nullptr || to == nullptr) return false;
+        if (isNormal1Move(to)) return false; // Normal1 nunca se encadena como follow-up
+        return from->CanChainInto(to->GetAtName());
+    };
+
     auto resolveNextComboMove = [&](Move* curr, int stepNow) -> Move* {
         if (curr == nullptr || ChainWindowTimer <= 0.0f || ComboFinisherTriggered) return nullptr;
 
-        // Normal1 -> Normal2 sí está permitido (en sentido inverso no)
         if (stepNow == 1 && isNormal1Move(curr) && NormalChainCooldownTimer <= 0.0f)
         {
-            return nsr.Normal2;
+            return isValidChain(curr, nsr.Normal2) ? nsr.Normal2 : nullptr;
         }
 
-        // Tras Normal2: solo sigue si hay un Special válido en el buffer; si no, activa cooldown entre normales
         if (stepNow == 2 && isNormal2Move(curr))
         {
             Move* sp = resolveSpecialFromBuffer();
-            if (sp == nullptr)
+            if (!isValidChain(curr, sp))
             {
                 NormalChainCooldownTimer = normalRechainCooldown;
+                return nullptr;
             }
             return sp;
         }
 
         if (stepNow == 3 && isSpecialMove(curr) && NormalChainCooldownTimer <= 0.0f)
         {
-            return nsr.Normal2;
+            return isValidChain(curr, nsr.Normal2) ? nsr.Normal2 : nullptr;
         }
 
         if (stepNow == 4 && isNormal2Move(curr))
         {
             Move* sp = resolveSpecialFromBuffer();
-            if (sp == nullptr)
+            if (!isValidChain(curr, sp))
             {
                 NormalChainCooldownTimer = normalRechainCooldown;
+                return nullptr;
             }
             return sp;
         }
@@ -926,7 +1002,7 @@ void Combat::UpdateMoveNSRPlayer1()
         {
             if (LastSpecialWeapon != nullptr && activeWeapon != LastSpecialWeapon)
             {
-                return nsr.Normal2;
+                return isValidChain(curr, nsr.Normal2) ? nsr.Normal2 : nullptr;
             }
             return nullptr;
         }
@@ -934,9 +1010,10 @@ void Combat::UpdateMoveNSRPlayer1()
         if (stepNow == 6 && isNormal2Move(curr))
         {
             Move* sp = resolveSpecialFromBuffer();
-            if (sp == nullptr)
+            if (!isValidChain(curr, sp))
             {
                 NormalChainCooldownTimer = normalRechainCooldown;
+                return nullptr;
             }
             return sp;
         }
@@ -1034,13 +1111,22 @@ void Combat::UpdateMoveNSRPlayer1()
         if (!ComboFinisherTriggered && AttackBufferedInCurrentMove && BufferedNext == nullptr && ChainWindowTimer > 0.0f)
         {
             Move* candidate = resolveNextComboMove(current, ComboStep);
-            if (candidate != nullptr && current->CanChainInto(candidate->GetAtName()))
+            if (isValidChain(current, candidate))
             {
                 if (isSpecialMove(candidate) && ChainWindowTimer < specialChainWindow)
                 {
                     ChainWindowTimer = specialChainWindow;
                 }
                 BufferedNext = candidate;
+            }
+            else
+            {
+                // Si el siguiente ataque no encaja, no hace nada y aplica cooldown
+                AttackBufferedInCurrentMove = false;
+                if (isNormal1Move(current) || isNormal2Move(current))
+                {
+                    NormalChainCooldownTimer = normalRechainCooldown;
+                }
             }
         }
 
@@ -1064,7 +1150,7 @@ void Combat::UpdateMoveNSRPlayer1()
             }
 
             bool wasFinisher = ComboFinisherTriggered;
-            bool endedOnNormal2WithoutSpecial = isNormal2Move(current) && (resolveSpecialFromBuffer() == nullptr);
+            bool endedOnNormal = isNormal1Move(current) || isNormal2Move(current);
 
             PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, true);
             PlayerCombat.SetPrevMove(nullptr);
@@ -1088,7 +1174,7 @@ void Combat::UpdateMoveNSRPlayer1()
             {
                 ComboRecoveryTimer = finisherRecoveryTime;
             }
-            else if (endedOnNormal2WithoutSpecial && NormalChainCooldownTimer < normalRechainCooldown)
+            else if (endedOnNormal && NormalChainCooldownTimer < normalRechainCooldown)
             {
                 NormalChainCooldownTimer = normalRechainCooldown;
             }
@@ -1101,7 +1187,7 @@ void Combat::UpdateMoveNSRPlayer1()
 
     AttackBufferedInCurrentMove = false;
 
-    if (IsKeyPressed(Controls.weaponAttack) && NormalChainCooldownTimer <= 0.0f)
+    if (IsKeyPressed(Controls.weaponAttack) && NormalChainCooldownTimer <= 0.0f && ComboRecoveryTimer <= 0.0f)
     {
         SpecialCount = 0;
         ComboStep = 0;
@@ -1117,8 +1203,74 @@ void Combat::UpdateMoveNSRPlayer1()
             return;
         }
     }
+    
 
     UpdateMoveBasePlayer1();
+}
+
+void Combat::TriggerDirectionalBackwardInShield(bool moveLeft, bool moveRight, bool moveUp, bool moveDown)
+{
+    if (P == nullptr || !IsShielding) return;
+    MoveSetBase base = P->GetMoveBase();
+    if (base.BackWard == nullptr || base.BackWard->GetAnimation1() == nullptr) return;
+
+    const bool hasHorizontal = (moveLeft != moveRight);
+    const bool hasVertical   = (moveUp != moveDown);
+
+    float vx = 0.0f;
+    float vy = 0.0f;
+
+    if (hasHorizontal)
+    {
+        FlipX = moveLeft;
+        vx = moveLeft ? -DashVelocity.x : DashVelocity.x;
+    }
+    else if (!hasVertical)
+    {
+        vx = FlipX ? DashVelocity.x : -DashVelocity.x;
+    }
+
+    if (hasVertical)
+    {
+        vy = moveUp ? -DashVelocity.y : DashVelocity.y;
+    }
+
+    if (vx != 0.0f && vy != 0.0f)
+    {
+        const float invSqrt2 = 0.70710678f;
+        vx *= invSqrt2;
+        vy *= invSqrt2;
+    }
+
+    const float backwardSpeedScale = 2.2f;
+    PosPtr->x += vx * backwardSpeedScale;
+    PosPtr->y += vy * backwardSpeedScale;
+    *OffSet1Ptr = *PosPtr;
+    *OffSet2Ptr = *PosPtr;
+
+    IsShielding = false;
+    IsBackward = true;
+    P->SetIsAttack(false);
+
+    PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, true);
+    PlayerCombat.SetCurrentMove(base.BackWard);
+    if (PlayerCombat.ValidateMove())
+    {
+        PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, false, true, false);
+    }
+}
+
+void Combat::DrawShieldBubble(Color bubbleColor, float shieldRatio) const
+{
+    if (!IsShielding || PosPtr == nullptr) return;
+
+    float clampedRatio = std::max(0.15f, std::min(1.0f, shieldRatio));
+    Vector2 center{ PosPtr->x + 57.5f, PosPtr->y + 100.0f };
+    float radius = 92.0f + (24.0f * clampedRatio);
+
+    DrawCircleV(center, radius, Fade(bubbleColor, 0.16f + 0.14f * clampedRatio));
+    DrawCircleLinesV(center, radius, Fade(bubbleColor, 0.85f));
+    DrawCircleLinesV(center, radius - 3.0f, Fade(WHITE, 0.35f));
 }
 
 // ============================================================================
