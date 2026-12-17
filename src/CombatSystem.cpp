@@ -263,6 +263,7 @@ void Combat::UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, 
     bool swordWindowActive = false;
     bool centerOnPlayer = false;
     bool isSwordNormal1Box = false;
+    bool isSpearSpecial1Box = false;
     float swordW = 200.0f;
     float swordH = 55.0f;
     float swordOffsetY = 55.0f;
@@ -346,12 +347,22 @@ void Combat::UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, 
         }
         else if (activeMove == nsrMoves.Special1)
         {
-            centerOnPlayer = true;
-            swordW = 240.0f;
-            swordH = 220.0f;
             swordDamage = 7.0f;
             swordEnergyGain = 3.0f;
             swordWindowActive = (animFrame1 >= 4 && animFrame1 <= 8);
+
+            if (isPlasmaPiercer)
+            {
+                isSpearSpecial1Box = true;
+                swordW = 55.0f;
+                swordH = 45.0f;
+            }
+            else
+            {
+                centerOnPlayer = true;
+                swordW = 240.0f;
+                swordH = 220.0f;
+            }
         }
         else if (activeMove == nsrMoves.Special2)
         {
@@ -384,7 +395,21 @@ void Combat::UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, 
         float sHitX = 0.0f;
         float sHitY = 0.0f;
 
-        if (isPlasmaPiercer)
+        if (isSpearSpecial1Box)
+        {
+            // Ajustes de la cajita de estocada para PP_Special1:
+            // - Mirando a la derecha (FlipX == false): negativo mueve más a la izquierda
+            // - Mirando a la izquierda (FlipX == true): positivo mueve más a la derecha (más pegado a la lanza)
+            float rightSpearSp1ShiftX = 80.0f;
+            float leftSpearSp1ShiftX  = 40.0f;
+            float spearSp1OffsetY     = 135.0f;
+
+            sHitX = FlipX
+                        ? (PosPtr->x - swordW - 5.0f + leftSpearSp1ShiftX)
+                        : (PosPtr->x + 115.0f + 5.0f + rightSpearSp1ShiftX);
+            sHitY = PosPtr->y + spearSp1OffsetY;
+        }
+        else if (isPlasmaPiercer)
         {
             swordW = 55.0f;
             swordH = 45.0f;
@@ -902,19 +927,19 @@ void Combat::UpdateMoveNSRPlayer1()
         {
             DepthSwapStart = 0;
             DepthSwapEnd   = 999;
-            applyLayerOffset(*OffSet1Ptr, 0.0f, 0.0f, -100.0f, 0.0f);
+            applyLayerOffset(*OffSet1Ptr, -10.0f, -10.0f, -100.0f, 0.0f);
         }
         else if (moveName == "PP_Normal2")
         {
             DepthSwapStart = 0;
             DepthSwapEnd   = 999;
-            applyLayerOffset(*OffSet1Ptr, 0.0f, 0.0f, -50.0f, 0.0f);
+            applyLayerOffset(*OffSet1Ptr, -10.0f, -10.0f, -50.0f, 0.0f);
         }
         else if (moveName == "PP_Special1")
         {
             DepthSwapStart = 0;
             DepthSwapEnd   = 999;
-            applyLayerOffset(*OffSet1Ptr, 0.0f, 0.0f, -50.0f, 0.0f);
+            applyLayerOffset(*OffSet1Ptr, -40.0f, 120.0f, -62.5f, 0.0f);
         }
         else if (moveName == "PP_Special2")
         {
@@ -940,7 +965,7 @@ void Combat::UpdateMoveNSRPlayer1()
             DepthSwapStart = 4;
             DepthSwapEnd   = 14;
             applyLayerOffset(*OffSet1Ptr, 0.0f, 0.0f, 0.0f, 0.0f);
-            applyLayerOffset(*OffSet2Ptr, 0.0f, 0.0f, 0.0f, 0.0f);
+            applyLayerOffset(*OffSet2Ptr, 120.0f, 0.0f, -50.0f, 0.0f);
         }
         else if (moveName == "NeonBurst")
         {
@@ -1108,7 +1133,7 @@ void Combat::UpdateMoveNSRPlayer1()
             AttackBufferedInCurrentMove = true;
         }
 
-        if (!ComboFinisherTriggered && AttackBufferedInCurrentMove && BufferedNext == nullptr && ChainWindowTimer > 0.0f)
+        if (!ComboFinisherTriggered && AttackBufferedInCurrentMove && BufferedNext == nullptr && ChainWindowTimer > 0.0f && SwordHitApplied)
         {
             Move* candidate = resolveNextComboMove(current, ComboStep);
             if (isValidChain(current, candidate))
@@ -1133,7 +1158,7 @@ void Combat::UpdateMoveNSRPlayer1()
         int total1 = current->GetAnimation1() ? current->GetAnimation1()->totalFrames : 1;
         int cancelFrame = (total1 * cancelPercent) / 100;
 
-        if (!ComboFinisherTriggered && BufferedNext != nullptr && ChainWindowTimer > 0.0f && state.CurrentFrame1 >= cancelFrame)
+        if (!ComboFinisherTriggered && BufferedNext != nullptr && ChainWindowTimer > 0.0f && SwordHitApplied && state.CurrentFrame1 >= cancelFrame)
         {
             startMove(BufferedNext, false, ComboStep + 1);
             PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, false, true, false);
@@ -1142,7 +1167,7 @@ void Combat::UpdateMoveNSRPlayer1()
 
         if (animFinished(current, state))
         {
-            if (!ComboFinisherTriggered && BufferedNext != nullptr && ChainWindowTimer > 0.0f)
+            if (!ComboFinisherTriggered && BufferedNext != nullptr && ChainWindowTimer > 0.0f && SwordHitApplied)
             {
                 startMove(BufferedNext, false, ComboStep + 1);
                 PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, false, true, false);
@@ -1203,7 +1228,6 @@ void Combat::UpdateMoveNSRPlayer1()
             return;
         }
     }
-    
 
     UpdateMoveBasePlayer1();
 }

@@ -114,7 +114,7 @@ void LoadAssetsToTable(AssetManager& manager)
     manager.insert("PP_Special1(Character)", LoadAsset(Img, 16, 2, 1.0f));
 
     Img = LoadImage("assets/sprites/character/Weapons/PlasmaPiercer/PP_Special1(PP).png");
-    manager.insert("PP_Special1(PP)", LoadAsset(Img, 16, 2, 0.5f));
+    manager.insert("PP_Special1(PP)", LoadAsset(Img, 16, 2, 0.22f));
 
     Img = LoadImage("assets/sprites/character/Weapons/PlasmaPiercer/PP_Special2(Character).png");
     manager.insert("PP_Special2(Character)", LoadAsset(Img, 9, 2, 1.0f));
