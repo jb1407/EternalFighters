@@ -1,6 +1,6 @@
 # Configuración del compilador y banderas
 CXX = g++
-CXXFLAGS = -std=c++17 -Wall -Iinclude -Isrc -Isrc/DESIGNAR/include -Isrc/DESIGNAR/src -Isrc/DESIGNAR
+CXXFLAGS = -std=c++17 -Wall -Iinclude -Isrc -IDESIGNAR/include -IDESIGNAR/src -IDESIGNAR
 
 # Detección de sistema operativo (Windows / MSYS2 UCRT64 vs Linux / WSL)
 ifeq ($(OS),Windows_NT)
@@ -35,7 +35,7 @@ SRC = src/main.cpp \
       src/WeaponPickup.cpp \
       src/hud.cpp \
       src/menu.cpp \
-      $(shell find src/DESIGNAR -name "*.cpp" -not -path "*/samples/*" -not -path "*/tests/*")
+      $(shell find DESIGNAR -name "*.cpp" -not -path "*/samples/*" -not -path "*/tests/*")
 
 OBJ = $(SRC:.cpp=.o)
 
