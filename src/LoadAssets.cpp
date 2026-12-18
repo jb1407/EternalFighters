@@ -65,34 +65,34 @@ void LoadAssetsToTable(AssetManager& manager)
     manager.insert("NSR_Normal2(Character)", LoadAsset(Img, 19, 1, 1.0f));
 
     Img = LoadImage("assets/sprites/character/Weapons/NSR/NSR_Normal2(Sword).png");
-    manager.insert("NSR_Normal2(Sword)", LoadAsset(Img, 19, 1, 1.7f));
+    manager.insert("NSR_Normal2(Sword)", LoadAsset(Img, 19, 1, 2.0f));
 
     Img = LoadImage("assets/sprites/character/Weapons/NSR/NSR_Special1(Character).png");
     manager.insert("NSR_Special1(Character)", LoadAsset(Img, 18, 2, 1.0f));
 
     Img = LoadImage("assets/sprites/character/Weapons/NSR/NSR_Special1(Sword).png");
-    manager.insert("NSR_Special1(Sword)", LoadAsset(Img, 18, 2, 1.25f));
+    manager.insert("NSR_Special1(Sword)", LoadAsset(Img, 18, 2, 1.75f));
 
     Img = LoadImage("assets/sprites/character/Weapons/NSR/NSR_Special1(Circle).png");
-    manager.insert("NSR_Special1(Circle)", LoadAsset(Img, 26, 1, 1.0f));
+    manager.insert("NSR_Special1(Circle)", LoadAsset(Img, 26, 1, 1.1f));
 
     Img = LoadImage("assets/sprites/character/Weapons/NSR/NSR_Special2(Character).png");
     manager.insert("NSR_Special2(Character)", LoadAsset(Img, 25, 2, 1.0f));
 
     Img = LoadImage("assets/sprites/character/Weapons/NSR/NSR_Special2(Sword).png");
-    manager.insert("NSR_Special2(Sword)", LoadAsset(Img, 25, 2, 1.0f));
+    manager.insert("NSR_Special2(Sword)", LoadAsset(Img, 25, 2, 1.3f));
 
     Img = LoadImage("assets/sprites/character/Weapons/NSR/NSR_Special2(Courteous).png");
     manager.insert("NSR_Special2(Courteous)", LoadAsset(Img, 25, 1, 1.0f));
 
     Img = LoadImage("assets/sprites/character/Weapons/NSR/NSR_Ultimate(Character).png");
-    manager.insert("NSR_Ultimate(Character)", LoadAsset(Img, 18, 5, 1.0f));
+    manager.insert("NSR_Ultimate(Character)", LoadAsset(Img, 18, 4, 1.0f));
 
     Img = LoadImage("assets/sprites/character/Weapons/NSR/NSR_Ultimate(Sword).png");
-    manager.insert("NSR_Ultimate(Sword)", LoadAsset(Img, 18, 5, 0.5f));
+    manager.insert("NSR_Ultimate(Sword)", LoadAsset(Img, 18, 4, 0.28f));
 
     Img = LoadImage("assets/sprites/character/Weapons/NSR/NSR_Ultimate(Cinematic).png");
-    manager.insert("NSR_Ultimate(Cinematic)", LoadAsset(Img, 44, 2, 1.5f));
+    manager.insert("NSR_Ultimate(Cinematic)", LoadAsset(Img, 44, 3, 1.6f));
 
     //Plasma Piercer
     Img = LoadImage("assets/sprites/character/Weapons/PlasmaPiercer/PlasmaPiercer.png");
@@ -102,25 +102,29 @@ void LoadAssetsToTable(AssetManager& manager)
     manager.insert("PP_Normal1(Character)", LoadAsset(Img, 23, 1, 1.0f));
 
     Img = LoadImage("assets/sprites/character/Weapons/PlasmaPiercer/PP_Normal1(PP).png");
-    manager.insert("PP_Normal1(PP)", LoadAsset(Img, 23, 1, 1.3f));
+    manager.insert("PP_Normal1(PP)", LoadAsset(Img, 23, 1, 2.18f));
 
     Img = LoadImage("assets/sprites/character/Weapons/PlasmaPiercer/PP_Normal2(Character).png");
     manager.insert("PP_Normal2(Character)", LoadAsset(Img, 17, 1, 1.0f));
 
     Img = LoadImage("assets/sprites/character/Weapons/PlasmaPiercer/PP_Normal2(PP).png");
-    manager.insert("PP_Normal2(PP)", LoadAsset(Img, 17, 1, 1.3f));
+    manager.insert("PP_Normal2(PP)", LoadAsset(Img, 17, 1, 2.1f));
 
     Img = LoadImage("assets/sprites/character/Weapons/PlasmaPiercer/PP_Special1(Character).png");
     manager.insert("PP_Special1(Character)", LoadAsset(Img, 16, 2, 1.0f));
 
     Img = LoadImage("assets/sprites/character/Weapons/PlasmaPiercer/PP_Special1(PP).png");
-    manager.insert("PP_Special1(PP)", LoadAsset(Img, 16, 2, 0.22f));
+    manager.insert("PP_Special1(PP)", LoadAsset(Img, 16, 2, 0.4));
 
     Img = LoadImage("assets/sprites/character/Weapons/PlasmaPiercer/PP_Special2(Character).png");
     manager.insert("PP_Special2(Character)", LoadAsset(Img, 9, 2, 1.0f));
 
     Img = LoadImage("assets/sprites/character/Weapons/PlasmaPiercer/PP_Special2(PP).png");
-    manager.insert("PP_Special2(PP)", LoadAsset(Img, 17, 2, 0.5f));
+    manager.insert("PP_Special2(PP)", LoadAsset(Img, 17, 2, 1.2f));
+
+    //Escenario
+    Animation stageAnim = LoadStageAsset("assets/sprites/Maps/Escenario1.png", 12, 8);
+    if (stageAnim.texture.id != 0){manager.insert("Escenario1", stageAnim);}
 }
 
 Animation LoadAsset(Image& img, int TextureFrames, int FrameSpeed, float ScaleModifier)
@@ -141,4 +145,22 @@ Animation LoadAsset(Image& img, int TextureFrames, int FrameSpeed, float ScaleMo
     Animation Anim = {AnimTexture, TextureFrames, (float)AnimTexture.width / TextureFrames, (float)AnimTexture.height, FrameSpeed};
 
     return Anim;
+}
+
+Animation LoadStageAsset(const char* filePath, int totalFrames, int frameSpeed)
+{
+    Image img = LoadImage(filePath);
+    if (img.data == nullptr || totalFrames <= 0)
+    {
+        return Animation{ Texture2D{0}, 0, 0.0f, 0.0f, frameSpeed };
+    }
+
+    Texture2D tex = LoadTextureFromImage(img);
+    SetTextureFilter(tex, TEXTURE_FILTER_POINT);
+    UnloadImage(img);
+
+    float frameW = static_cast<float>(tex.width) / static_cast<float>(totalFrames);
+    float frameH = static_cast<float>(tex.height);
+
+    return Animation{ tex, totalFrames, frameW, frameH, frameSpeed };
 }

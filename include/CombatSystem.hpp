@@ -94,6 +94,13 @@ private:
     float LastPunchPressTime = -10.0f;
     float LastBackwardPressTime = -10.0f;
 
+    bool UltimateReady = false;
+    float PreCastFreezeTimer = 0.0f;
+    bool PendingUltimateStart = false;
+    bool IsExecutingUltimate = false;
+    bool UltimateHitConnected = false;
+    float UltimateFreezeTimer = 0.0f;
+
 
 public:
     Combat() = delete;
@@ -153,6 +160,17 @@ public:
     }
     void TriggerDirectionalBackwardInShield(bool moveLeft, bool moveRight, bool moveUp, bool moveDown);
     void DrawShieldBubble(Color bubbleColor, float shieldRatio) const;
+
+    void SetUltimateReady(bool ready) { UltimateReady = ready; }
+    bool IsUltimateReady() const { return UltimateReady; }
+    bool IsUltimatePreFreezeActive() const { return PreCastFreezeTimer > 0.0f; }
+    bool IsUltimateExecuting() const { return IsExecutingUltimate; }
+    bool ConsumeUltimateConnected() {
+        bool hit = UltimateHitConnected;
+        UltimateHitConnected = false;
+        return hit;
+    }
+    void NotifyUltimateHitConnected() { UltimateHitConnected = true; }
 };
 
 #endif

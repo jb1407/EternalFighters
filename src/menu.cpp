@@ -1,6 +1,7 @@
 #include <iostream>
 #include "raylib.h"
 #include "menu.hpp"
+#include "AudioManager.hpp"
 
 namespace
 {
@@ -34,10 +35,35 @@ namespace
         return (p.x >= r.x && p.x <= r.x + r.width &&
                 p.y >= r.y && p.y <= r.y + r.height);
     }
+
+    const int kTrackCount = static_cast<int>(MusicTrackId::COUNT);
+
+    GameplayMusicMode ResolveMusicModeForTrack(int trackIndex)
+    {
+        int safeIndex = ((trackIndex % kTrackCount) + kTrackCount) % kTrackCount;
+        if (static_cast<MusicTrackId>(safeIndex) == MusicTrackId::SHADOWLORD)
+        {
+            return GameplayMusicMode::CONTINUOUS;
+        }
+        return GameplayMusicMode::SEGMENTED;
+    }
 } // namespace
 
-void ActualizarMenu(GameScreen *currentScreen, int *selectedDifficulty, bool *esDosJugadores) {
+void ActualizarMenu(GameScreen *currentScreen, int *selectedDifficulty, bool *esDosJugadores)
+{
+    int dummyTrack = 0;
+    ActualizarMenu(currentScreen, selectedDifficulty, esDosJugadores, &dummyTrack, nullptr);
+}
+
+void ActualizarMenu(GameScreen *currentScreen,
+                    int *selectedDifficulty,
+                    bool *esDosJugadores,
+                    int *selectedTrack,
+                    AudioManager *audio)
+{
     if (currentScreen == nullptr || selectedDifficulty == nullptr || esDosJugadores == nullptr) return;
+
+    int localTrack = (selectedTrack != nullptr) ? *selectedTrack : 0;
 
     Vector2 mousePos = GetMousePosition();
     static bool clickBloqueado = false;
@@ -57,12 +83,10 @@ void ActualizarMenu(GameScreen *currentScreen, int *selectedDifficulty, bool *es
 
             switch (*currentScreen) {
                 case SCREEN_MAIN_MENU:
-                    // Botón Jugar (600, 440, 400, 80)
                     if (mousePos.x >= 600 && mousePos.x <= 1000 && mousePos.y >= 440 && mousePos.y <= 520) {
                         jugarHabilitadoModo = false;
                         *currentScreen = SCREEN_MODE_SELECT;
                     }
-                    // Botón Instrucciones (600, 560, 400, 80)
                     else if (mousePos.x >= 600 && mousePos.x <= 1000 && mousePos.y >= 560 && mousePos.y <= 640) {
                         *currentScreen = SCREEN_INSTRUCTIONS;
                     }
@@ -86,7 +110,12 @@ void ActualizarMenu(GameScreen *currentScreen, int *selectedDifficulty, bool *es
                     }
                     else if (jugarHabilitadoModo && *esDosJugadores && PuntoEnRect(mousePos, btnJugar)) {
                         jugarHabilitadoModo = false;
-                        *currentScreen = SCREEN_LOADING;
+                        if (audio != nullptr) {
+                            audio->SetSelectedTrack(localTrack);
+                            audio->SetGameplayMode(ResolveMusicModeForTrack(localTrack));
+                            audio->EnterPreviewMode();
+                        }
+                        *currentScreen = SCREEN_STAGE_MUSIC_SELECT;
                     }
                     else if (PuntoEnRect(mousePos, btnVolver)) {
                         jugarHabilitadoModo = false;
@@ -119,12 +148,58 @@ void ActualizarMenu(GameScreen *currentScreen, int *selectedDifficulty, bool *es
                     }
                     else if (jugarHabilitadoDificultad && PuntoEnRect(mousePos, btnJugar)) {
                         jugarHabilitadoDificultad = false;
-                        *currentScreen = SCREEN_LOADING;
+                        if (audio != nullptr) {
+                            audio->SetSelectedTrack(localTrack);
+                            audio->SetGameplayMode(ResolveMusicModeForTrack(localTrack));
+                            audio->EnterPreviewMode();
+                        }
+                        *currentScreen = SCREEN_STAGE_MUSIC_SELECT;
                     }
                     else if (PuntoEnRect(mousePos, btnVolver)) {
                         jugarHabilitadoDificultad = false;
                         jugarHabilitadoModo = false;
                         *currentScreen = SCREEN_MODE_SELECT;
+                    }
+                    break;
+                }
+
+                case SCREEN_STAGE_MUSIC_SELECT: {
+                    Rectangle btnPrevTrack = {430, 555, 90, 70};
+                    Rectangle btnNextTrack = {1080, 555, 90, 70};
+                    Rectangle btnVolver    = {100, 800, 160, 60};
+                    Rectangle btnJugar     = {1340, 800, 160, 60};
+
+                    if (PuntoEnRect(mousePos, btnPrevTrack)) {
+                        localTrack = (localTrack - 1 + kTrackCount) % kTrackCount;
+                        if (audio != nullptr) {
+                            audio->SetSelectedTrack(localTrack);
+                            audio->SetGameplayMode(ResolveMusicModeForTrack(localTrack));
+                        }
+                    }
+                    else if (PuntoEnRect(mousePos, btnNextTrack)) {
+                        localTrack = (localTrack + 1) % kTrackCount;
+                        if (audio != nullptr) {
+                            audio->SetSelectedTrack(localTrack);
+                            audio->SetGameplayMode(ResolveMusicModeForTrack(localTrack));
+                        }
+                    }
+                    else if (PuntoEnRect(mousePos, btnVolver)) {
+                        if (audio != nullptr) audio->StopAll(false);
+                        if (*esDosJugadores) {
+                            jugarHabilitadoModo = true;
+                            *currentScreen = SCREEN_MODE_SELECT;
+                        } else {
+                            jugarHabilitadoDificultad = true;
+                            *currentScreen = SCREEN_DIFFICULTY_SELECT;
+                        }
+                    }
+                    else if (PuntoEnRect(mousePos, btnJugar)) {
+                        if (audio != nullptr) {
+                            audio->SetSelectedTrack(localTrack);
+                            audio->SetGameplayMode(ResolveMusicModeForTrack(localTrack));
+                            audio->StopAll(false);
+                        }
+                        *currentScreen = SCREEN_LOADING;
                     }
                     break;
                 }
@@ -143,9 +218,22 @@ void ActualizarMenu(GameScreen *currentScreen, int *selectedDifficulty, bool *es
     else {
         clickBloqueado = false;
     }
+
+    if (selectedTrack != nullptr) *selectedTrack = localTrack;
 }
 
-void DibujarMenu(GameScreen currentScreen, int selectedDifficulty, bool esDosJugadores) {
+void DibujarMenu(GameScreen currentScreen, int selectedDifficulty, bool esDosJugadores)
+{
+    DibujarMenu(currentScreen, selectedDifficulty, esDosJugadores, 0, Texture2D{}, "Shadowlord");
+}
+
+void DibujarMenu(GameScreen currentScreen,
+                 int selectedDifficulty,
+                 bool esDosJugadores,
+                 int selectedTrack,
+                 Texture2D stagePreviewTex,
+                 const char *trackName)
+{
     const int screenWidth = 1600;
     const int screenHeight = 900;
 
@@ -265,6 +353,39 @@ void DibujarMenu(GameScreen currentScreen, int selectedDifficulty, bool esDosJug
                 DibujarBotonCentrado(btnJugar, "Jugar", 22, {-100.0f, -100.0f},
                                      grisBloqueado, grisBloqueado, bordeBloqueado, bordeBloqueado, textoBloqueado, false);
             }
+            break;
+        }
+
+        case SCREEN_STAGE_MUSIC_SELECT: {
+            DrawText("ESCENARIO Y MUSICA", screenWidth / 2 - MeasureText("ESCENARIO Y MUSICA", 42) / 2, 70, 42, amarilloEspada);
+
+            Rectangle previewBox = {430, 145, 740, 375};
+            DrawRectangleRec(previewBox, grisOscuro);
+            if (stagePreviewTex.id != 0) {
+                Rectangle src{0.0f, 0.0f, static_cast<float>(stagePreviewTex.width), static_cast<float>(stagePreviewTex.height)};
+                DrawTexturePro(stagePreviewTex, src, previewBox, {0.0f, 0.0f}, 0.0f, WHITE);
+            } else {
+                const char* noTex = "ESCENARIO 1 (VISTA PREVIA)";
+                DrawText(noTex, static_cast<int>(previewBox.x + previewBox.width * 0.5f) - MeasureText(noTex, 24) / 2,
+                         static_cast<int>(previewBox.y + previewBox.height * 0.5f - 12), 24, textoClaro);
+            }
+            DrawRectangleLinesEx(previewBox, 3.0f, amarilloEspada);
+
+            Rectangle trackBox = {535, 555, 530, 70};
+            DrawRectangleRec(trackBox, grisOscuro);
+            DrawRectangleLinesEx(trackBox, 2.0f, grisMetal);
+
+            const char* safeTrackName = (trackName != nullptr && trackName[0] != '\0') ? trackName : "Shadowlord";
+            const char* trackLabel = TextFormat("PISTA %d/%d: %s", (selectedTrack % kTrackCount) + 1, kTrackCount, safeTrackName);
+            DrawText(trackLabel,
+                     static_cast<int>(trackBox.x + trackBox.width * 0.5f) - MeasureText(trackLabel, 26) / 2,
+                     static_cast<int>(trackBox.y + 22), 26, textoClaro);
+
+            DibujarBotonCentrado({430, 555, 90, 70}, "<", 32, mousePos, grisOscuro, grisHover, grisMetal, amarilloEspada, amarilloEspada);
+            DibujarBotonCentrado({1080, 555, 90, 70}, ">", 32, mousePos, grisOscuro, grisHover, grisMetal, amarilloEspada, amarilloEspada);
+
+            DibujarBotonCentrado({100, 800, 160, 60}, "Volver", 22, mousePos, grisOscuro, grisHover, grisMetal, amarilloEspada, textoClaro);
+            DibujarBotonCentrado({1340, 800, 160, 60}, "Jugar", 22, mousePos, grisOscuro, grisHover, grisMetal, amarilloEspada, amarilloEspada, true);
             break;
         }
 

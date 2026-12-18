@@ -4,6 +4,8 @@
 #include <ctime>
 #include <string>
 #include "raylib.h"
+#include "AudioManager.hpp"
+#include "CameraStage.hpp"
 #include "CombatSystem.hpp"
 #include "enemyAI.hpp"
 #include "hitbox.hpp"
@@ -24,12 +26,12 @@ namespace
         }
     }
 
-    void ClampPositionToScreen(Vector2 &pos, int screenWidth, int screenHeight)
+    void ClampPositionToStage(Vector2 &pos, float stageWidth, float stageHeight)
     {
         if (pos.x < 0.0f) pos.x = 0.0f;
         if (pos.y < 0.0f) pos.y = 0.0f;
-        if (pos.x > static_cast<float>(screenWidth) - 115.0f) pos.x = static_cast<float>(screenWidth) - 115.0f;
-        if (pos.y > static_cast<float>(screenHeight) - 200.0f) pos.y = static_cast<float>(screenHeight) - 200.0f;
+        if (pos.x > stageWidth - 115.0f) pos.x = stageWidth - 115.0f;
+        if (pos.y > stageHeight - 200.0f) pos.y = stageHeight - 200.0f;
     }
 
     Difficulty MapDifficulty(int diffIndex)
@@ -37,6 +39,17 @@ namespace
         if (diffIndex == 0) return Difficulty::EASY;
         if (diffIndex == 2) return Difficulty::HARD;
         return Difficulty::MEDIUM;
+    }
+
+    GameplayMusicMode ResolveMusicModeForTrack(int trackIndex)
+    {
+        const int trackCount = static_cast<int>(MusicTrackId::COUNT);
+        int safeIndex = ((trackIndex % trackCount) + trackCount) % trackCount;
+        if (static_cast<MusicTrackId>(safeIndex) == MusicTrackId::SHADOWLORD)
+        {
+            return GameplayMusicMode::CONTINUOUS;
+        }
+        return GameplayMusicMode::SEGMENTED;
     }
 
     Weapon* GetActiveWeaponPtr(Player& p)
@@ -51,6 +64,22 @@ namespace
         const std::string name = curr->GetAtName();
         return (name == "CrimsonOrbit" || name == "NeonBurst" || name == "PP_Special1" || name == "PP_Special2");
     }
+
+    struct UltimateCinematicState
+    {
+        bool active = false;
+        bool damageApplied = false;
+        int currentFrame = 0;
+        int ticksCounter = 0;
+        bool flipX = false;
+    };
+
+    struct StageAnimState
+    {
+        int currentFrame = 0;
+        int ticksCounter = 0;
+        bool unlockedThisRound = false;
+    };
 
     void EquipPickupToPlayer(
         Player& p,
@@ -105,8 +134,32 @@ int main()
     InitWindow(screenWidth, screenHeight, "Arena Fighter 2D");
     SetTargetFPS(60);
 
+    AudioManager audioManager;
+    audioManager.Init();
+
+    StageCameraRig stageCamera;
+    StageConfig stageCfg{
+        2600.0f, // width
+        1350.0f, // height
+        1120.0f, // floorY
+        0.58f,   // minZoom
+        1.15f,   // maxZoom
+        220.0f,  // minDistance
+        1350.0f, // maxDistance
+        6.0f,    // zoomSmooth
+        7.5f,    // targetSmooth
+        -45.0f   // verticalBias
+    };
+    stageCamera.Init(screenWidth, screenHeight, stageCfg);
+
+    const int stageW = static_cast<int>(stageCfg.width);
+    const int stageH = static_cast<int>(stageCfg.height);
+
     AssetManager assetManager(101);
     LoadAssetsToTable(assetManager);
+    Animation* nsrCinematicAnim = assetManager.Search("NSR_Ultimate(Cinematic)");
+    Animation* stageAnim = assetManager.Search("Escenario1");
+    StageAnimState stageState{};
 
     Texture2D swordPickupIcon = LoadTexture("assets/sprites/character/Weapons/NSR/NeonSwordRed.png");
     SetTextureFilter(swordPickupIcon, TEXTURE_FILTER_POINT);
@@ -116,10 +169,10 @@ int main()
 
     Font hudFont = GetFontDefault();
 
-    const float p1StartX = screenWidth * 0.22f;
-    const float p1StartY = (screenHeight * 0.5f) - 100.0f;
-    const float rivalStartX = screenWidth * 0.68f;
-    const float rivalStartY = (screenHeight * 0.5f) - 100.0f;
+    const float p1StartX = stageCfg.width * 0.32f;
+    const float p1StartY = (stageCfg.height * 0.5f) - 100.0f;
+    const float rivalStartX = stageCfg.width * 0.62f;
+    const float rivalStartY = (stageCfg.height * 0.5f) - 100.0f;
 
     PlayerPosition = {p1StartX, p1StartY};
     PlayerOffSet1 = PlayerPosition;
@@ -146,6 +199,7 @@ int main()
 
     const int playerMaxHealth = 200;
     const float maxEnergy = 100.0f;
+    const float energyGainMultiplier = 1.20f;
     const float maxWeaponSwapCharges = 2.0f;
     const float maxShieldBar = 100.0f;
     const float shieldThirdCost = maxShieldBar / 3.0f;
@@ -162,6 +216,8 @@ int main()
     const float punchKnockbackSpeed = 1350.0f;
     const float weaponKnockbackDuration = 0.24f;
     const float weaponKnockbackSpeed = 2200.0f;
+    const float ultimateKnockbackDuration = 0.35f;
+    const float ultimateKnockbackSpeed = weaponKnockbackSpeed * 2.2f;
     const float blinkInterval = 0.07f;
     const float equipDuration = 22.0f;
 
@@ -202,6 +258,7 @@ int main()
     GameScreen currentScreen = SCREEN_MAIN_MENU;
     int selectedDifficulty = 1;
     bool esDosJugadores = false;
+    int selectedTrack = 0;
     float loadingTimer = 0.0f;
     bool isPaused = false;
     bool isPreFightCountdown = false;
@@ -236,6 +293,7 @@ int main()
     bool p1UltimateReady = false;
     float p1Weapon1Timer = 0.0f;
     float p1Weapon2Timer = 0.0f;
+    UltimateCinematicState p1Cinematic{};
 
     float p2Energy = 0.0f;
     float p2SwapCharges = maxWeaponSwapCharges;
@@ -254,6 +312,7 @@ int main()
     bool p2UltimateReady = false;
     float p2Weapon1Timer = 0.0f;
     float p2Weapon2Timer = 0.0f;
+    UltimateCinematicState p2Cinematic{};
 
     auto addSwapChargeFromHit = [&](float& swapCharges, float energyGain) {
         float gain = energyGain * 1.10f * 0.05f;
@@ -322,7 +381,6 @@ int main()
         selfP.SetShieldEnergy(static_cast<int>(std::ceil(sEnergy)));
     };
 
-    // Cambiazo en medio de combo: se activa con los botones del escudo (punch + backward) estando en hitstun
     auto tryComboEscape = [&](Player& selfP, Combat& selfCombat, Vector2& selfPos, Vector2& selfOff1, Vector2& selfOff2,
                           float& hitStun, float& kbTimer, float& invuln,
                           float& sEnergy, float& sCap, float& sCapTimer, float& sRegenDelay,
@@ -338,7 +396,7 @@ int main()
         float offsetX = rivalIsLeft ? -135.0f : 135.0f;
         selfPos.x = rivalPos.x + offsetX;
         selfPos.y = rivalPos.y;
-        ClampPositionToScreen(selfPos, screenWidth, screenHeight);
+        ClampPositionToStage(selfPos, stageCfg.width, stageCfg.height);
         selfOff1 = selfPos;
         selfOff2 = selfPos;
 
@@ -381,6 +439,109 @@ int main()
         return dmgInt;
     };
 
+    auto startUltimateCinematic = [&](UltimateCinematicState& cin, Combat& attackerCombat, Player& attackerP, bool flip) {
+        if (nsrCinematicAnim == nullptr) return;
+        cin.active = true;
+        cin.damageApplied = false;
+        cin.currentFrame = 0;
+        cin.ticksCounter = 0;
+        cin.flipX = flip;
+        attackerCombat.ForceNeutralOnHitStun();
+        attackerP.SetIsAttack(false);
+    };
+
+    auto sendPlayerFlyingWithoutStun = [&](Combat& targetCombat, Vector2& targetPos, Vector2& targetOff1, Vector2& targetOff2,
+                                           float& targetHitStun, float& targetKbTimer, float& targetKbDirX,
+                                           float& targetKbSpeed, float& targetInvuln, float& targetBlinkAccum,
+                                           bool& targetVisible, float attackerX) {
+        targetHitStun = 0.0f;
+        targetCombat.ForceNeutralOnHitStun();
+        targetKbDirX = (attackerX <= targetPos.x) ? 1.0f : -1.0f;
+        targetKbSpeed = ultimateKnockbackSpeed;
+        targetKbTimer = ultimateKnockbackDuration;
+        targetInvuln = postStunInvulnDuration;
+        targetBlinkAccum = 0.0f;
+        targetVisible = true;
+        targetOff1 = targetPos;
+        targetOff2 = targetPos;
+    };
+
+    auto stepAndDrawCinematic = [&](UltimateCinematicState& cin, int attackerIdx, float stepDt) {
+        if (!cin.active || nsrCinematicAnim == nullptr) return;
+
+        if (stepDt > 0.0f)
+        {
+            if (cin.ticksCounter >= nsrCinematicAnim->frameSpeed)
+            {
+                cin.ticksCounter = 0;
+                if (cin.currentFrame < nsrCinematicAnim->totalFrames - 1)
+                {
+                    cin.currentFrame++;
+                }
+                else
+                {
+                    cin.active = false;
+                    return;
+                }
+            }
+            else
+            {
+                cin.ticksCounter++;
+            }
+
+            if (cin.currentFrame >= 30 && !cin.damageApplied)
+            {
+                cin.damageApplied = true;
+                int ultDmg = static_cast<int>(std::round(playerMaxHealth * 0.30f));
+                if (attackerIdx == 1)
+                {
+                    if (esDosJugadores)
+                    {
+                        player2.DamageReceived(ultDmg);
+                        sendPlayerFlyingWithoutStun(
+                            p2Combat, Player2Position, Player2OffSet1, Player2OffSet2,
+                            p2HitStunTimer, p2KnockbackTimer, p2KnockbackDirX,
+                            p2KnockbackSpeed, p2InvulnTimer, p2BlinkAccum,
+                            drawP2Visible, PlayerPosition.x);
+                    }
+                    else
+                    {
+                        enemyAI.ApplyHitFrom(PlayerPosition.x + 57.5f, static_cast<float>(ultDmg), true, 0.0f);
+                    }
+                }
+                else
+                {
+                    player1.DamageReceived(ultDmg);
+                    sendPlayerFlyingWithoutStun(
+                        p1Combat, PlayerPosition, PlayerOffSet1, PlayerOffSet2,
+                        p1HitStunTimer, p1KnockbackTimer, p1KnockbackDirX,
+                        p1KnockbackSpeed, p1InvulnTimer, p1BlinkAccum,
+                        drawP1Visible, Player2Position.x);
+                }
+            }
+        }
+
+        if (!cin.active) return;
+
+        DrawRectangle(0, 0, screenWidth, screenHeight, (Color){0, 0, 0, 145});
+
+        float srcW = nsrCinematicAnim->frameWidth;
+        float srcH = nsrCinematicAnim->frameHeight;
+        if (cin.flipX) srcW = -srcW;
+
+        Rectangle srcRec{ static_cast<float>(cin.currentFrame) * nsrCinematicAnim->frameWidth, 0.0f, srcW, srcH };
+        float drawW = nsrCinematicAnim->frameWidth * 2.0f;
+        float drawH = nsrCinematicAnim->frameHeight * 2.0f;
+        Rectangle dstRec{
+            (static_cast<float>(screenWidth) - drawW) * 0.5f,
+            (static_cast<float>(screenHeight) - drawH) * 0.5f,
+            drawW,
+            drawH
+        };
+
+        DrawTexturePro(nsrCinematicAnim->texture, srcRec, dstRec, {0.0f, 0.0f}, 0.0f, WHITE);
+    };
+
     auto resolveMatchWinnerFromWins = [&]() {
         matchEnded = true;
         isRoundTransition = false;
@@ -397,6 +558,8 @@ int main()
             float rivalFinalHp = esDosJugadores ? static_cast<float>(player2.GetHealth()) : enemyAI.GetHealth();
             matchOutcome = (p1FinalHp >= rivalFinalHp) ? 1 : 2;
         }
+
+        audioManager.OnRoundTransitionOrMatchEnd();
     };
 
     auto handleRoundResolution = [&](float p1Hp, float rivalHp, bool timedOut) {
@@ -430,10 +593,15 @@ int main()
         fightBannerTimer = 0.0f;
         drawP1Visible = true;
         drawP2Visible = true;
+
+        audioManager.OnRoundTransitionOrMatchEnd();
     };
 
     auto resetMatchState = [&]() {
         currentRound = 1;
+        stageState.currentFrame = 0;
+        stageState.ticksCounter = 0;
+        stageState.unlockedThisRound = false;
         p1RoundWins = 0;
         p2RoundWins = 0;
         roundTimer = roundDuration;
@@ -459,6 +627,9 @@ int main()
         Player2OffSet2 = Player2Position;
 
         p1Energy = 0.0f;
+        p1UltimateReady = false;
+        p1Combat.SetUltimateReady(false);
+        p1Cinematic = UltimateCinematicState{};
         p1SwapCharges = maxWeaponSwapCharges;
         p1ShieldEnergy = maxShieldBar;
         p1ShieldCap = maxShieldBar;
@@ -473,7 +644,6 @@ int main()
         p1InvulnTimer = 0.0f;
         p1BlinkAccum = 0.0f;
         drawP1Visible = true;
-        p1UltimateReady = false;
         p1Weapon1Timer = 0.0f;
         p1Weapon2Timer = 0.0f;
         player1.SetHealth(playerMaxHealth);
@@ -485,6 +655,9 @@ int main()
         p1Combat.ForceNeutralOnHitStun();
 
         p2Energy = 0.0f;
+        p2UltimateReady = false;
+        p2Combat.SetUltimateReady(false);
+        p2Cinematic = UltimateCinematicState{};
         p2SwapCharges = maxWeaponSwapCharges;
         p2ShieldEnergy = maxShieldBar;
         p2ShieldCap = maxShieldBar;
@@ -499,7 +672,6 @@ int main()
         p2InvulnTimer = 0.0f;
         p2BlinkAccum = 0.0f;
         drawP2Visible = true;
-        p2UltimateReady = false;
         p2Weapon1Timer = 0.0f;
         p2Weapon2Timer = 0.0f;
         player2.SetHealth(playerMaxHealth);
@@ -515,13 +687,21 @@ int main()
         }
 
         rollRandomPickup();
-        weaponPickup.Spawn(screenWidth, screenHeight, {PlayerPosition.x + 57.5f, PlayerPosition.y + 100.0f});
+        weaponPickup.Spawn(stageW, stageH, {PlayerPosition.x + 57.5f, PlayerPosition.y + 100.0f});
         p1Combat.UpdateMoveNSRPlayer1();
         p2Combat.UpdateMoveNSRPlayer1();
+
+        stageCamera.Reset({PlayerPosition.x + 57.5f, PlayerPosition.y + 100.0f},
+                          {rivalStartX + 57.5f, rivalStartY + 100.0f});
+
+        audioManager.SetSelectedTrack(selectedTrack);
+        audioManager.SetGameplayMode(ResolveMusicModeForTrack(selectedTrack));
+        audioManager.OnMatchCountdownStart(currentRound);
     };
 
     auto resetRoundState = [&]() {
         roundTimer = roundDuration;
+        stageState.unlockedThisRound = false;
         isPaused = false;
         isRoundTransition = false;
         roundTransitionTimer = 0.0f;
@@ -537,6 +717,8 @@ int main()
         PlayerOffSet1 = PlayerPosition;
         PlayerOffSet2 = PlayerPosition;
 
+        p1Cinematic = UltimateCinematicState{};
+        p1Combat.SetUltimateReady(p1UltimateReady);
         p1SwapCharges = maxWeaponSwapCharges;
         p1ShieldEnergy = maxShieldBar;
         p1ShieldCap = maxShieldBar;
@@ -566,6 +748,8 @@ int main()
         Player2OffSet1 = Player2Position;
         Player2OffSet2 = Player2Position;
 
+        p2Cinematic = UltimateCinematicState{};
+        p2Combat.SetUltimateReady(p2UltimateReady);
         p2SwapCharges = maxWeaponSwapCharges;
         p2ShieldEnergy = maxShieldBar;
         p2ShieldCap = maxShieldBar;
@@ -596,24 +780,40 @@ int main()
         }
 
         rollRandomPickup();
-        weaponPickup.Spawn(screenWidth, screenHeight, {PlayerPosition.x + 57.5f, PlayerPosition.y + 100.0f});
+        weaponPickup.Spawn(stageW, stageH, {PlayerPosition.x + 57.5f, PlayerPosition.y + 100.0f});
         p1Combat.UpdateMoveNSRPlayer1();
         p2Combat.UpdateMoveNSRPlayer1();
+
+        stageCamera.Reset({PlayerPosition.x + 57.5f, PlayerPosition.y + 100.0f},
+                          {rivalStartX + 57.5f, rivalStartY + 100.0f});
     };
 
     while (!WindowShouldClose())
     {
         float rawDt = GetFrameTime();
-        float dt = isRoundTransition ? 0.0f : rawDt;
+        audioManager.Update(rawDt);
+
+        bool anyPreFreezeActive = p1Combat.IsUltimatePreFreezeActive() || p2Combat.IsUltimatePreFreezeActive();
+        float dt = (isRoundTransition || anyPreFreezeActive) ? 0.0f : rawDt;
 
         if (IsKeyPressed(KEY_F1))
         {
             showHitboxes = !showHitboxes;
         }
 
+        if (IsKeyPressed(KEY_F2))
+        {
+            p2Energy = maxEnergy;
+            p2UltimateReady = true;
+            p2Combat.SetUltimateReady(true);
+            p1Energy = maxEnergy;
+            p1UltimateReady = true;
+            p1Combat.SetUltimateReady(true);
+        }
+
         if (currentScreen != SCREEN_GAME_PLAYING)
         {
-            ActualizarMenu(&currentScreen, &selectedDifficulty, &esDosJugadores);
+            ActualizarMenu(&currentScreen, &selectedDifficulty, &esDosJugadores, &selectedTrack, &audioManager);
 
             if (currentScreen == SCREEN_LOADING)
             {
@@ -637,7 +837,12 @@ int main()
                 continue;
             }
 
-            DibujarMenu(currentScreen, selectedDifficulty, esDosJugadores);
+            DibujarMenu(currentScreen,
+                        selectedDifficulty,
+                        esDosJugadores,
+                        selectedTrack,
+                        audioManager.GetStagePreviewTexture(),
+                        audioManager.GetTrackName(selectedTrack));
             continue;
         }
 
@@ -653,18 +858,24 @@ int main()
             matchOutcome = 0;
             isPreFightCountdown = false;
             fightBannerTimer = 0.0f;
+            audioManager.StopAll(false);
             currentScreen = SCREEN_MAIN_MENU;
             continue;
         }
 
         if (matchEnded)
         {
-            if (IsKeyPressed(KEY_R)) resetMatchState();
+            if (IsKeyPressed(KEY_R))
+            {
+                audioManager.OnExitVictoryScreen();
+                resetMatchState();
+            }
             else if (IsKeyPressed(KEY_B))
             {
                 isPaused = false;
                 matchEnded = false;
                 matchOutcome = 0;
+                audioManager.OnExitVictoryScreen();
                 currentScreen = SCREEN_MAIN_MENU;
                 continue;
             }
@@ -685,6 +896,7 @@ int main()
                     preFightTimer = 0.0f;
                     isPreFightCountdown = false;
                     fightBannerTimer = 0.6f;
+                    audioManager.OnFightStarted(currentRound);
                 }
             }
             else if (fightBannerTimer > 0.0f)
@@ -694,6 +906,7 @@ int main()
             }
         }
 
+        bool anyCinematicActive = p1Cinematic.active || p2Cinematic.active;
         bool canSimulateCombat = (!isPaused && !isPreFightCountdown && !isRoundTransition && !matchEnded);
 
         if (canSimulateCombat)
@@ -708,17 +921,18 @@ int main()
                     handleRoundResolution(static_cast<float>(player1.GetHealth()), rivalCurrentHealth, true);
                 }
             }
-        }
 
-        if (canSimulateCombat)
-        {
             updateShieldState(player1, p1Combat, p1ShieldEnergy, p1ShieldCap, p1ShieldCapTimer, p1ShieldRegenDelay, p1HitStunTimer, dt);
             if (esDosJugadores)
             {
                 updateShieldState(player2, p2Combat, p2ShieldEnergy, p2ShieldCap, p2ShieldCapTimer, p2ShieldRegenDelay, p2HitStunTimer, dt);
             }
+        }
 
-            // Cambiazo de P1 en medio de un combo usando botones de escudo (I + O)
+        bool canStepFighters = canSimulateCombat && !anyCinematicActive;
+
+        if (canStepFighters)
+        {
             if (p1HitStunTimer > 0.0f && (IsKeyPressed(KEY_I) || IsKeyPressed(KEY_O)) && IsKeyDown(KEY_I) && IsKeyDown(KEY_O))
             {
                 Vector2 rivalPos = esDosJugadores ? Player2Position : enemyAI.GetPosition();
@@ -745,7 +959,7 @@ int main()
                 p1KnockbackTimer -= dt;
                 if (p1KnockbackTimer < 0.0f) p1KnockbackTimer = 0.0f;
                 PlayerPosition.x += p1KnockbackDirX * p1KnockbackSpeed * dt;
-                ClampPositionToScreen(PlayerPosition, screenWidth, screenHeight);
+                ClampPositionToStage(PlayerPosition, stageCfg.width, stageCfg.height);
                 PlayerOffSet1 = PlayerPosition;
                 PlayerOffSet2 = PlayerPosition;
 
@@ -817,7 +1031,6 @@ int main()
 
             if (esDosJugadores)
             {
-                // Cambiazo de P2 en medio de un combo usando botones de escudo (G + H)
                 if (p2HitStunTimer > 0.0f && (IsKeyPressed(KEY_G) || IsKeyPressed(KEY_H)) && IsKeyDown(KEY_G) && IsKeyDown(KEY_H))
                 {
                     tryComboEscape(player2, p2Combat, Player2Position, Player2OffSet1, Player2OffSet2,
@@ -843,7 +1056,7 @@ int main()
                     p2KnockbackTimer -= dt;
                     if (p2KnockbackTimer < 0.0f) p2KnockbackTimer = 0.0f;
                     Player2Position.x += p2KnockbackDirX * p2KnockbackSpeed * dt;
-                    ClampPositionToScreen(Player2Position, screenWidth, screenHeight);
+                    ClampPositionToStage(Player2Position, stageCfg.width, stageCfg.height);
                     Player2OffSet1 = Player2Position;
                     Player2OffSet2 = Player2Position;
 
@@ -913,67 +1126,171 @@ int main()
                 }
             }
 
-            bool wasPickupActive = weaponPickup.IsActive();
-            Vector2 p1Center = {PlayerPosition.x + 57.5f, PlayerPosition.y + 100.0f};
-            weaponPickup.Update(dt, screenWidth, screenHeight, p1Center);
-            if (!wasPickupActive && weaponPickup.IsActive()) rollRandomPickup();
-            ClampPositionToScreen(PlayerPosition, screenWidth, screenHeight);
-
-            if (!player1.GetIsAttack() && !p1Combat.IsShieldActive() && p1HitStunTimer <= 0.0f && p1KnockbackTimer <= 0.0f)
+            if (!anyPreFreezeActive)
             {
-                PlayerOffSet1 = PlayerPosition;
-                PlayerOffSet2 = PlayerPosition;
-                float rivalX = esDosJugadores ? Player2Position.x : enemyAI.GetPosition().x;
-                p1Combat.SetFlipX(rivalX < PlayerPosition.x);
-            }
+                bool wasPickupActive = weaponPickup.IsActive();
+                Vector2 p1Center = {PlayerPosition.x + 57.5f, PlayerPosition.y + 100.0f};
+                weaponPickup.Update(dt, stageW, stageH, p1Center);
+                if (!wasPickupActive && weaponPickup.IsActive()) rollRandomPickup();
+                ClampPositionToStage(PlayerPosition, stageCfg.width, stageCfg.height);
 
-            if (esDosJugadores)
-            {
-                ClampPositionToScreen(Player2Position, screenWidth, screenHeight);
-                if (!player2.GetIsAttack() && !p2Combat.IsShieldActive() && p2HitStunTimer <= 0.0f && p2KnockbackTimer <= 0.0f)
+                if (!player1.GetIsAttack() && !p1Combat.IsShieldActive() && p1HitStunTimer <= 0.0f && p1KnockbackTimer <= 0.0f)
                 {
-                    Player2OffSet1 = Player2Position;
-                    Player2OffSet2 = Player2Position;
-                    p2Combat.SetFlipX(PlayerPosition.x < Player2Position.x);
+                    PlayerOffSet1 = PlayerPosition;
+                    PlayerOffSet2 = PlayerPosition;
+                    float rivalX = esDosJugadores ? Player2Position.x : enemyAI.GetPosition().x;
+                    p1Combat.SetFlipX(rivalX < PlayerPosition.x);
+                }
+
+                if (esDosJugadores)
+                {
+                    ClampPositionToStage(Player2Position, stageCfg.width, stageCfg.height);
+                    if (!player2.GetIsAttack() && !p2Combat.IsShieldActive() && p2HitStunTimer <= 0.0f && p2KnockbackTimer <= 0.0f)
+                    {
+                        Player2OffSet1 = Player2Position;
+                        Player2OffSet2 = Player2Position;
+                        p2Combat.SetFlipX(PlayerPosition.x < Player2Position.x);
+                    }
                 }
             }
         }
+        else if (canSimulateCombat && anyCinematicActive)
+        {
+            if (p1KnockbackTimer > 0.0f)
+            {
+                p1KnockbackTimer -= rawDt;
+                if (p1KnockbackTimer < 0.0f) p1KnockbackTimer = 0.0f;
+                PlayerPosition.x += p1KnockbackDirX * p1KnockbackSpeed * rawDt;
+                ClampPositionToStage(PlayerPosition, stageCfg.width, stageCfg.height);
+                PlayerOffSet1 = PlayerPosition;
+                PlayerOffSet2 = PlayerPosition;
+            }
+            if (p2KnockbackTimer > 0.0f)
+            {
+                p2KnockbackTimer -= rawDt;
+                if (p2KnockbackTimer < 0.0f) p2KnockbackTimer = 0.0f;
+                Player2Position.x += p2KnockbackDirX * p2KnockbackSpeed * rawDt;
+                ClampPositionToStage(Player2Position, stageCfg.width, stageCfg.height);
+                Player2OffSet1 = Player2Position;
+                Player2OffSet2 = Player2Position;
+            }
+        }
+
+        Vector2 p1CamCenter{ PlayerPosition.x + 57.5f, PlayerPosition.y + 100.0f };
+        Vector2 p2CamCenter = esDosJugadores
+            ? Vector2{ Player2Position.x + 57.5f, Player2Position.y + 100.0f }
+            : Vector2{ enemyAI.GetPosition().x + 57.5f, enemyAI.GetPosition().y + 100.0f };
+        stageCamera.Update(p1CamCenter, p2CamCenter, screenWidth, screenHeight, rawDt, anyPreFreezeActive);
 
         BeginDrawing();
         ClearBackground(GetRoundStageColor(currentRound));
+
+        BeginMode2D(stageCamera.camera);
+
+        if (stageAnim != nullptr && stageAnim->texture.id != 0 && stageAnim->totalFrames > 0)
+        {
+            int maxFrameIndex = stageAnim->totalFrames - 1;
+            int targetFrame = 0;
+
+            if (currentRound == 1)
+            {
+                targetFrame = 0;
+                stageState.currentFrame = 0;
+                stageState.ticksCounter = 0;
+            }
+            else if (currentRound == 2)
+            {
+                if (!isPreFightCountdown && fightBannerTimer <= 0.0f)
+                {
+                    stageState.unlockedThisRound = true;
+                }
+                targetFrame = std::min(5, maxFrameIndex);
+            }
+            else
+            {
+                if (!isPreFightCountdown && fightBannerTimer <= 0.0f)
+                {
+                    stageState.unlockedThisRound = true;
+                }
+                targetFrame = std::min(11, maxFrameIndex);
+            }
+
+            if (canSimulateCombat && stageState.unlockedThisRound && stageState.currentFrame < targetFrame)
+            {
+                int speed = (stageAnim->frameSpeed > 0) ? stageAnim->frameSpeed : 8;
+                if (stageState.ticksCounter >= speed)
+                {
+                    stageState.ticksCounter = 0;
+                    stageState.currentFrame++;
+                }
+                else
+                {
+                    stageState.ticksCounter++;
+                }
+            }
+            else if (stageState.currentFrame > targetFrame && currentRound == 1)
+            {
+                stageState.currentFrame = targetFrame;
+            }
+
+            Rectangle srcRec{
+                static_cast<float>(stageState.currentFrame) * stageAnim->frameWidth,
+                0.0f,
+                stageAnim->frameWidth,
+                stageAnim->frameHeight
+            };
+
+            Rectangle dstRec{ 0.0f, 0.0f, stageCfg.width, stageCfg.height };
+            DrawTexturePro(stageAnim->texture, srcRec, dstRec, { 0.0f, 0.0f }, 0.0f, WHITE);
+        }
 
         p1Combat.UpdatePlayerHurtbox();
         if (esDosJugadores) p2Combat.UpdatePlayerHurtbox();
 
         weaponPickup.Draw();
 
-        if (canSimulateCombat)
+        if (canStepFighters)
         {
-            if (p1HitStunTimer <= 0.0f && weaponPickup.TryCollect(p1Combat.GetPlayerHurtbox().GetRect()))
+            if (!anyPreFreezeActive)
             {
-                EquipPickupToPlayer(player1, &p1NeonSwordRed, &p1PlasmaPiercer, weaponPickup.GetType(), equipDuration, p1Weapon1Timer, p1Weapon2Timer);
-            }
-            else if (esDosJugadores && p2HitStunTimer <= 0.0f && weaponPickup.TryCollect(p2Combat.GetPlayerHurtbox().GetRect()))
-            {
-                EquipPickupToPlayer(player2, &p2NeonSwordRed, &p2PlasmaPiercer, weaponPickup.GetType(), equipDuration, p2Weapon1Timer, p2Weapon2Timer);
-            }
-            else if (!esDosJugadores && !enemyAI.HasFullInventory() &&
-                     weaponPickup.TryCollect({enemyAI.GetPosition().x, enemyAI.GetPosition().y, 115.0f, 200.0f}))
-            {
-                enemyAI.EquipWeapon(weaponPickup.GetType(), equipDuration);
+                if (p1HitStunTimer <= 0.0f && weaponPickup.TryCollect(p1Combat.GetPlayerHurtbox().GetRect()))
+                {
+                    EquipPickupToPlayer(player1, &p1NeonSwordRed, &p1PlasmaPiercer, weaponPickup.GetType(), equipDuration, p1Weapon1Timer, p1Weapon2Timer);
+                }
+                else if (esDosJugadores && p2HitStunTimer <= 0.0f && weaponPickup.TryCollect(p2Combat.GetPlayerHurtbox().GetRect()))
+                {
+                    EquipPickupToPlayer(player2, &p2NeonSwordRed, &p2PlasmaPiercer, weaponPickup.GetType(), equipDuration, p2Weapon1Timer, p2Weapon2Timer);
+                }
+                else if (!esDosJugadores && !enemyAI.HasFullInventory() &&
+                         weaponPickup.TryCollect({enemyAI.GetPosition().x, enemyAI.GetPosition().y, 115.0f, 200.0f}))
+                {
+                    enemyAI.EquipWeapon(weaponPickup.GetType(), equipDuration);
+                }
             }
 
-            bool isP1Stunned = (p1HitStunTimer > 0.0f || p1KnockbackTimer > 0.0f);
+            bool isP1Stunned = (p1HitStunTimer > 0.0f);
             if (isP1Stunned) p1Combat.RenderStunnedPose();
             else p1Combat.UpdateMoveNSRPlayer1();
+
+            if (p1UltimateReady && !p1Combat.IsUltimateReady())
+            {
+                p1UltimateReady = false;
+                p1Energy = 0.0f;
+            }
 
             Vector2 p1Center = {PlayerPosition.x + 57.5f, PlayerPosition.y + 100.0f};
 
             if (esDosJugadores)
             {
-                bool isP2Stunned = (p2HitStunTimer > 0.0f || p2KnockbackTimer > 0.0f);
+                bool isP2Stunned = (p2HitStunTimer > 0.0f);
                 if (isP2Stunned) p2Combat.RenderStunnedPose();
                 else p2Combat.UpdateMoveNSRPlayer1();
+
+                if (p2UltimateReady && !p2Combat.IsUltimateReady())
+                {
+                    p2UltimateReady = false;
+                    p2Energy = 0.0f;
+                }
 
                 float p1DepthY = PlayerPosition.y + 200.0f;
                 float p2DepthY = Player2Position.y + 200.0f;
@@ -994,7 +1311,7 @@ int main()
                 p2Combat.UpdatePlayerHurtbox();
 
                 // P1 -> P2
-                if (p1HitStunTimer <= 0.0f && p2InvulnTimer <= 0.0f)
+                if (p1HitStunTimer <= 0.0f && p2InvulnTimer <= 0.0f && !anyPreFreezeActive)
                 {
                     bool p1HitConnected = false;
                     bool p1HitWasPunch = false;
@@ -1003,16 +1320,37 @@ int main()
                     bool dealtRealDmg = false;
 
                     p1Combat.UpdatePlayerHitboxes(dt, p2Combat.GetPlayerHurtbox().GetRect(), [&](float dmg, float energyGain) {
-                        if (dmg <= 1.0f) p1HitWasPunch = true;
+                        if (dmg <= 1.0f && energyGain <= 1.0f) p1HitWasPunch = true;
                         applyDamageWithShield(player2, p2Combat, p2ShieldEnergy, p2ShieldRegenDelay, p2HitStunTimer, dmg, dealtRealDmg);
                         p1GainedEnergy += energyGain;
                         p1HitConnected = true;
                     });
 
-                    if (p1HitConnected)
+                    if (p1Combat.ConsumeUltimateConnected())
+                    {
+                        if (dealtRealDmg)
+                        {
+                            sendPlayerFlyingWithoutStun(
+                                p2Combat, Player2Position, Player2OffSet1, Player2OffSet2,
+                                p2HitStunTimer, p2KnockbackTimer, p2KnockbackDirX,
+                                p2KnockbackSpeed, p2InvulnTimer, p2BlinkAccum,
+                                drawP2Visible, PlayerPosition.x);
+                            startUltimateCinematic(p1Cinematic, p1Combat, player1, p1Combat.GetFlipX());
+                        }
+                    }
+                    else if (p1HitConnected)
                     {
                         addSwapChargeFromHit(p1SwapCharges, p1GainedEnergy);
-                        if (p1Energy < maxEnergy) { p1Energy += p1GainedEnergy; if (p1Energy >= maxEnergy) { p1Energy = maxEnergy; p1UltimateReady = true; } }
+                        if (p1Energy < maxEnergy)
+                        {
+                            p1Energy += p1GainedEnergy * energyGainMultiplier;
+                            if (p1Energy >= maxEnergy)
+                            {
+                                p1Energy = maxEnergy;
+                                p1UltimateReady = true;
+                                p1Combat.SetUltimateReady(true);
+                            }
+                        }
 
                         if (dealtRealDmg && p2HitStunTimer < shieldBreakStunDuration)
                         {
@@ -1053,7 +1391,7 @@ int main()
                 }
 
                 // P2 -> P1
-                if (p2HitStunTimer <= 0.0f && p1InvulnTimer <= 0.0f)
+                if (p2HitStunTimer <= 0.0f && p1InvulnTimer <= 0.0f && !anyPreFreezeActive)
                 {
                     bool p2HitConnected = false;
                     bool p2HitWasPunch = false;
@@ -1062,16 +1400,37 @@ int main()
                     bool dealtRealDmg = false;
 
                     p2Combat.UpdatePlayerHitboxes(dt, p1Combat.GetPlayerHurtbox().GetRect(), [&](float dmg, float energyGain) {
-                        if (dmg <= 1.0f) p2HitWasPunch = true;
+                        if (dmg <= 1.0f && energyGain <= 1.0f) p2HitWasPunch = true;
                         applyDamageWithShield(player1, p1Combat, p1ShieldEnergy, p1ShieldRegenDelay, p1HitStunTimer, dmg, dealtRealDmg);
                         p2GainedEnergy += energyGain;
                         p2HitConnected = true;
                     });
 
-                    if (p2HitConnected)
+                    if (p2Combat.ConsumeUltimateConnected())
+                    {
+                        if (dealtRealDmg)
+                        {
+                            sendPlayerFlyingWithoutStun(
+                                p1Combat, PlayerPosition, PlayerOffSet1, PlayerOffSet2,
+                                p1HitStunTimer, p1KnockbackTimer, p1KnockbackDirX,
+                                p1KnockbackSpeed, p1InvulnTimer, p1BlinkAccum,
+                                drawP1Visible, Player2Position.x);
+                            startUltimateCinematic(p2Cinematic, p2Combat, player2, p2Combat.GetFlipX());
+                        }
+                    }
+                    else if (p2HitConnected)
                     {
                         addSwapChargeFromHit(p2SwapCharges, p2GainedEnergy);
-                        if (p2Energy < maxEnergy) { p2Energy += p2GainedEnergy; if (p2Energy >= maxEnergy) { p2Energy = maxEnergy; p2UltimateReady = true; } }
+                        if (p2Energy < maxEnergy)
+                        {
+                            p2Energy += p2GainedEnergy * energyGainMultiplier;
+                            if (p2Energy >= maxEnergy)
+                            {
+                                p2Energy = maxEnergy;
+                                p2UltimateReady = true;
+                                p2Combat.SetUltimateReady(true);
+                            }
+                        }
 
                         if (dealtRealDmg && p1HitStunTimer < shieldBreakStunDuration)
                         {
@@ -1114,8 +1473,11 @@ int main()
             else
             {
                 Vector2 rivalCenter = {enemyAI.GetPosition().x + 57.5f, enemyAI.GetPosition().y + 100.0f};
-                enemyAI.Update(p1Center, player1.GetIsAttack(), screenWidth, screenHeight, weaponPickup.IsActive(), weaponPickup.GetPosition());
-                enemyAI.UpdateAttackHitbox(p1Center);
+                if (!anyPreFreezeActive)
+                {
+                    enemyAI.Update(p1Center, player1.GetIsAttack(), stageW, stageH, weaponPickup.IsActive(), weaponPickup.GetPosition());
+                    enemyAI.UpdateAttackHitbox(p1Center);
+                }
 
                 float p1DepthY = PlayerPosition.y + 200.0f;
                 float botDepthY = enemyAI.GetPosition().y + 200.0f;
@@ -1149,20 +1511,29 @@ int main()
                 Rectangle botHurtbox = {enemyAI.GetPosition().x, enemyAI.GetPosition().y, 115.0f, 200.0f};
 
                 // P1 -> Bot
-                if (p1HitStunTimer <= 0.0f && !enemyAI.IsInvulnerable())
+                if (p1HitStunTimer <= 0.0f && !enemyAI.IsInvulnerable() && !anyPreFreezeActive)
                 {
                     bool p1HitConnected = false;
                     bool p1HitWasPunch = false;
                     bool p1HitWasSpecial = IsWeaponSpecialMove(p1Combat);
                     float p1GainedEnergy = 0.0f;
                     p1Combat.UpdatePlayerHitboxes(dt, botHurtbox, [&](float dmg, float energyGain) {
-                        if (dmg <= 1.0f) p1HitWasPunch = true;
+                        if (dmg <= 1.0f && energyGain <= 1.0f) p1HitWasPunch = true;
                         float appliedBotStun = p1HitWasPunch ? playerHitStunDuration : (p1HitWasSpecial ? specialHitStunDuration : playerHitStunDuration);
                         enemyAI.ApplyHitFrom(p1Center.x, dmg, p1HitWasPunch, appliedBotStun);
                         p1GainedEnergy += energyGain;
                         p1HitConnected = true;
                     });
-                    if (p1HitConnected)
+
+                    if (p1Combat.ConsumeUltimateConnected())
+                    {
+                        if (!enemyAI.IsShielding())
+                        {
+                            enemyAI.ApplyHitFrom(p1Center.x, 0.0f, true, 0.0f);
+                            startUltimateCinematic(p1Cinematic, p1Combat, player1, p1Combat.GetFlipX());
+                        }
+                    }
+                    else if (p1HitConnected)
                     {
                         p1BotHitCount++;
                         p1BotHitFlashTimer = 0.35f;
@@ -1174,12 +1545,21 @@ int main()
                             p1Combat.ConsumeComboFinisher();
                         }
 
-                        if (p1Energy < maxEnergy) { p1Energy += p1GainedEnergy; if (p1Energy >= maxEnergy) { p1Energy = maxEnergy; p1UltimateReady = true; } }
+                        if (p1Energy < maxEnergy)
+                        {
+                            p1Energy += p1GainedEnergy * energyGainMultiplier;
+                            if (p1Energy >= maxEnergy)
+                            {
+                                p1Energy = maxEnergy;
+                                p1UltimateReady = true;
+                                p1Combat.SetUltimateReady(true);
+                            }
+                        }
                     }
                 }
 
                 // Bot -> P1
-                if (p1InvulnTimer <= 0.0f)
+                if (p1InvulnTimer <= 0.0f && !anyPreFreezeActive)
                 {
                     int botDmg = 0;
                     float botEnergyGain = 0.0f;
@@ -1188,7 +1568,16 @@ int main()
                         bool dealtRealDmg = false;
                         applyDamageWithShield(player1, p1Combat, p1ShieldEnergy, p1ShieldRegenDelay, p1HitStunTimer, static_cast<float>(botDmg), dealtRealDmg);
                         enemyAI.AddSwapChargeFromDamage(botEnergyGain);
-                        if (p2Energy < maxEnergy) { p2Energy += botEnergyGain; if (p2Energy >= maxEnergy) { p2Energy = maxEnergy; p2UltimateReady = true; } }
+                        if (p2Energy < maxEnergy)
+                        {
+                            p2Energy += botEnergyGain * energyGainMultiplier;
+                            if (p2Energy >= maxEnergy)
+                            {
+                                p2Energy = maxEnergy;
+                                p2UltimateReady = true;
+                                p2Combat.SetUltimateReady(true);
+                            }
+                        }
 
                         if (dealtRealDmg && p1HitStunTimer < shieldBreakStunDuration)
                         {
@@ -1218,17 +1607,10 @@ int main()
                 }
                 (void)rivalCenter;
             }
-
-            float p1HpAfterStep = static_cast<float>(player1.GetHealth());
-            float rivalHpAfterStep = esDosJugadores ? static_cast<float>(player2.GetHealth()) : enemyAI.GetHealth();
-            if (p1HpAfterStep <= 0.0f || rivalHpAfterStep <= 0.0f)
-            {
-                handleRoundResolution(p1HpAfterStep, rivalHpAfterStep, false);
-            }
         }
         else
         {
-            bool isP1Stunned = (p1HitStunTimer > 0.0f || p1KnockbackTimer > 0.0f);
+            bool isP1Stunned = (p1HitStunTimer > 0.0f);
             auto renderFrozenP1 = [&]() {
                 if (!drawP1Visible) return;
                 Move* curr = p1Combat.GetCombatManager().GetCurrentMove();
@@ -1249,7 +1631,7 @@ int main()
 
             if (esDosJugadores)
             {
-                bool isP2Stunned = (p2HitStunTimer > 0.0f || p2KnockbackTimer > 0.0f);
+                bool isP2Stunned = (p2HitStunTimer > 0.0f);
                 auto renderFrozenP2 = [&]() {
                     if (!drawP2Visible) return;
                     Move* curr = p2Combat.GetCombatManager().GetCurrentMove();
@@ -1289,6 +1671,32 @@ int main()
                     enemyAI.DrawEnemy();
                     renderFrozenP1();
                 }
+            }
+        }
+
+        if (showHitboxes)
+        {
+            stageCamera.DrawBoundsDebug();
+        }
+
+        EndMode2D();
+
+        if (p1Cinematic.active)
+        {
+            stepAndDrawCinematic(p1Cinematic, 1, canSimulateCombat ? dt : 0.0f);
+        }
+        else if (p2Cinematic.active)
+        {
+            stepAndDrawCinematic(p2Cinematic, 2, canSimulateCombat ? dt : 0.0f);
+        }
+
+        if (canSimulateCombat)
+        {
+            float p1HpAfterStep = static_cast<float>(player1.GetHealth());
+            float rivalHpAfterStep = esDosJugadores ? static_cast<float>(player2.GetHealth()) : enemyAI.GetHealth();
+            if (p1HpAfterStep <= 0.0f || rivalHpAfterStep <= 0.0f)
+            {
+                handleRoundResolution(p1HpAfterStep, rivalHpAfterStep, false);
             }
         }
 
@@ -1384,12 +1792,12 @@ int main()
             const float spacing = 1.5f;
             Font fontToUse = (hudFont.texture.id != 0) ? hudFont : GetFontDefault();
 
+            Vector2 screenTop = GetWorldToScreen2D({ topLeftPos.x + width * 0.5f, topLeftPos.y }, stageCamera.camera);
             Vector2 measured = MeasureTextEx(fontToUse, text, fontSize, spacing);
-            float centerX = topLeftPos.x + (width * 0.5f);
-            float x = centerX - (measured.x * 0.5f);
-            float y = topLeftPos.y - measured.y - 10.0f;
+            float x = screenTop.x - (measured.x * 0.5f);
+            float y = screenTop.y - measured.y - 10.0f;
 
-            if (y < 6.0f) y = topLeftPos.y + 8.0f;
+            if (y < 6.0f) y = screenTop.y + 8.0f;
 
             Rectangle pill{ x - 6.0f, y - 3.0f, measured.x + 12.0f, measured.y + 6.0f };
             DrawRectangleRec(pill, Fade(BLACK, 0.55f));
@@ -1550,6 +1958,8 @@ int main()
 
         EndDrawing();
     }
+
+    audioManager.Shutdown();
 
     if (swordPickupIcon.id != 0) UnloadTexture(swordPickupIcon);
     if (spearPickupIcon.id != 0) UnloadTexture(spearPickupIcon);

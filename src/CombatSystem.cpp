@@ -178,6 +178,12 @@ void Combat::ForceNeutralOnHitStun()
     ComboFinisherTriggered = false;
     ComboRecoveryTimer = 0.0f;
 
+    PreCastFreezeTimer = 0.0f;
+    PendingUltimateStart = false;
+    IsExecutingUltimate = false;
+    UltimateHitConnected = false;
+    UltimateFreezeTimer = 0.0f;
+
     P->SetIsAttack(false);
 }
 
@@ -273,10 +279,14 @@ void Combat::UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, 
 
     const bool isPlasmaPiercer = (activeWeapon != nullptr && activeWeapon->GetWeaponName() == "PlasmaPiercer");
 
+    MoveSetWeapons nsrMoves{};
+    if (activeWeapon != nullptr)
+    {
+        nsrMoves = activeWeapon->GetMoveSet();
+    }
+
     if (P->GetIsAttack() && activeWeapon != nullptr && activeMove != nullptr)
     {
-        MoveSetWeapons nsrMoves = activeWeapon->GetMoveSet();
-
         if (activeMove == nsrMoves.Normal1)
         {
             swordDamage = 3.0f;
@@ -379,7 +389,7 @@ void Combat::UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, 
             swordH = 90.0f;
             swordOffsetY = 55.0f;
             swordGapX = 0.0f;
-            swordDamage = 50.0f;
+            swordDamage = 0.0f; // El 30% de vida máxima se aplica en la cinemática al fotograma >= 30
             swordEnergyGain = 0.0f;
             swordWindowActive = (animFrame1 >= 4 && animFrame1 <= 8);
         }
@@ -457,6 +467,10 @@ void Combat::UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, 
 
         if (!SwordHitApplied && SwordHitbox.CheckCollision(targetHurtboxRect))
         {
+            if (activeMove == nsrMoves.Ultimate)
+            {
+                UltimateHitConnected = true;
+            }
             if (onDealDamage) onDealDamage(swordDamage, swordEnergyGain);
             SwordHitApplied = true;
         }
@@ -511,6 +525,12 @@ void Combat::OnWeaponSwapped()
 
     BufferedNext = nullptr;
     AttackBufferedInCurrentMove = false;
+
+    PreCastFreezeTimer = 0.0f;
+    PendingUltimateStart = false;
+    IsExecutingUltimate = false;
+    UltimateHitConnected = false;
+    UltimateFreezeTimer = 0.0f;
 
     P->SetIsAttack(false);
 }
@@ -818,6 +838,9 @@ void Combat::UpdateMoveNSRPlayer1()
         LastSpecialWeapon = nullptr;
         UsedTwoWeaponExtension = false;
         ComboFinisherTriggered = false;
+        PendingUltimateStart = false;
+        PreCastFreezeTimer = 0.0f;
+        IsExecutingUltimate = false;
         UpdateMoveBasePlayer1();
         return;
     }
@@ -831,6 +854,9 @@ void Combat::UpdateMoveNSRPlayer1()
         LastSpecialWeapon = nullptr;
         UsedTwoWeaponExtension = false;
         ComboFinisherTriggered = false;
+        PendingUltimateStart = false;
+        PreCastFreezeTimer = 0.0f;
+        IsExecutingUltimate = false;
         UpdateMoveBasePlayer1();
         return;
     }
@@ -876,6 +902,19 @@ void Combat::UpdateMoveNSRPlayer1()
         return false;
     };
 
+    auto hasUltimateSequence = [&]() -> bool {
+        int step = 0;
+        for (const auto& item : DirBuffer)
+        {
+            if ((now - item.time) > 1.25f) continue;
+            if (step == 0 && item.dir == 3)      step = 1; // Abajo
+            else if (step == 1 && item.dir == 2) step = 2; // Atrás
+            else if (step == 2 && item.dir == 3) step = 3; // Abajo
+            else if (step == 3 && item.dir == 1) return true; // Adelante
+        }
+        return false;
+    };
+
     auto isSpecialMove = [&](Move* mv) -> bool {
         if (mv == nullptr) return false;
         const std::string name = mv->GetAtName();
@@ -897,7 +936,6 @@ void Combat::UpdateMoveNSRPlayer1()
     auto resolveSpecialFromBuffer = [&]() -> Move* {
         if (isPlasmaPiercer)
         {
-            // Misma combinación que NeonBurst (1, 2, 1 = Adelante, Atrás, Adelante) para PP_Special2
             if (hasSequence(1, 2, 1) && nsr.Special2 != nullptr) return nsr.Special2;
             if (hasSequence(1, 3, 1) && nsr.Special1 != nullptr) return nsr.Special1;
             return nullptr;
@@ -926,65 +964,65 @@ void Combat::UpdateMoveNSRPlayer1()
         if (moveName == "PP_Normal1")
         {
             DepthSwapStart = 0;
-            DepthSwapEnd   = 999;
-            applyLayerOffset(*OffSet1Ptr, -10.0f, -10.0f, -100.0f, 0.0f);
+            DepthSwapEnd   = 0;
+            applyLayerOffset(*OffSet1Ptr, -152.0f, -125.0f, -418.0f, 3.0f);
         }
         else if (moveName == "PP_Normal2")
         {
             DepthSwapStart = 0;
-            DepthSwapEnd   = 999;
-            applyLayerOffset(*OffSet1Ptr, -10.0f, -10.0f, -50.0f, 0.0f);
+            DepthSwapEnd   = 0;
+            applyLayerOffset(*OffSet1Ptr, -165.0f, -99.0f, -382.0f, 2.0f);
         }
         else if (moveName == "PP_Special1")
         {
             DepthSwapStart = 0;
-            DepthSwapEnd   = 999;
-            applyLayerOffset(*OffSet1Ptr, -40.0f, 120.0f, -62.5f, 0.0f);
+            DepthSwapEnd   = 0;
+            applyLayerOffset(*OffSet1Ptr, -120.0f, 97.0f, -350.0f, 0.0f);
         }
         else if (moveName == "PP_Special2")
         {
             DepthSwapStart = 0;
-            DepthSwapEnd   = 999;
-            applyLayerOffset(*OffSet1Ptr, 0.0f, 0.0f, -50.0f, 0.0f);
-            applyLayerOffset(*OffSet2Ptr, 0.0f, 0.0f, -50.0f, 0.0f);
+            DepthSwapEnd   = 0;
+            applyLayerOffset(*OffSet1Ptr, -145.0f, 30.0f, -525.0f, 3.0f);
         }
         else if (moveName == "Thrust")
         {
             DepthSwapStart = 0;
             DepthSwapEnd   = 0;
-            applyLayerOffset(*OffSet1Ptr, 5.0f, 125.0f, -210.0f, 0.0f);
+            applyLayerOffset(*OffSet1Ptr, 5.0f, 125.0f, -150.0f, -0.0f);
         }
         else if (moveName == "RotaryCut")
         {
-            DepthSwapStart = 5;
+            DepthSwapStart = 3;
             DepthSwapEnd   = 12;
-            applyLayerOffset(*OffSet1Ptr, -160.0f, -90.0f, -350.0f, -10.0f);
+            applyLayerOffset(*OffSet1Ptr, -170.0f, -90.0f, -350.0f, -3.0f);
         }
         else if (moveName == "CrimsonOrbit")
         {
             DepthSwapStart = 4;
-            DepthSwapEnd   = 14;
-            applyLayerOffset(*OffSet1Ptr, 0.0f, 0.0f, 0.0f, 0.0f);
-            applyLayerOffset(*OffSet2Ptr, 120.0f, 0.0f, -50.0f, 0.0f);
+            DepthSwapEnd   = 10;
+            applyLayerOffset(*OffSet1Ptr, -40.0f, -70.0f, -210.0f, 1.0f);
+            applyLayerOffset(*OffSet2Ptr, 90.0f, -10.0f, 0.0f, 0.0f);
         }
         else if (moveName == "NeonBurst")
         {
             DepthSwapStart = 0;
             DepthSwapEnd   = 0;
-            applyLayerOffset(*OffSet1Ptr, 0.0f, 0.0f, 0.0f, 0.0f);
-            applyLayerOffset(*OffSet2Ptr, 0.0f, 0.0f, 0.0f, 0.0f);
+            applyLayerOffset(*OffSet1Ptr, -200.0f, -10.0f, -260.0f, 5.0f);
+            applyLayerOffset(*OffSet2Ptr, 100.0f, 0.0f, -125.0f, 0.0f);
         }
         else if (moveName == "PiercedByLight")
         {
             DepthSwapStart = 0;
             DepthSwapEnd   = 0;
-            applyLayerOffset(*OffSet1Ptr, 0.0f, 0.0f, 0.0f, 0.0f);
+            applyLayerOffset(*OffSet1Ptr, -7.0f, 123.0f, -170.0f, 1.0f);
+            applyLayerOffset(*OffSet2Ptr, 0.0f, 200.0f, 0.0f, 0.0f);
         }
     };
 
     auto isValidChain = [&](Move* from, Move* to) -> bool {
         if (from == nullptr || to == nullptr) return false;
-        if (isNormal1Move(to)) return false; // Normal1 nunca se encadena como follow-up
+        if (isNormal1Move(to)) return false;
         return from->CanChainInto(to->GetAtName());
     };
 
@@ -1059,7 +1097,13 @@ void Combat::UpdateMoveNSRPlayer1()
 
         configureMoveVisuals(next, FlipX);
 
-        if (isSpecialMove(next))
+        if (next == nsr.Ultimate)
+        {
+            ComboFinisherTriggered = true;
+            ChainWindowTimer = 0.0f;
+            NormalChainCooldownTimer = 0.0f;
+        }
+        else if (isSpecialMove(next))
         {
             SpecialCount++;
             ChainWindowTimer = specialChainWindow;
@@ -1103,7 +1147,7 @@ void Combat::UpdateMoveNSRPlayer1()
         P->SetIsAttack(true);
         BufferedNext = nullptr;
 
-        if (isSpecialMove(next))
+        if (isSpecialMove(next) || next == nsr.Ultimate)
         {
             DirBuffer.clear();
         }
@@ -1117,23 +1161,63 @@ void Combat::UpdateMoveNSRPlayer1()
         return f1 && f2 && f3;
     };
 
+    // Pausa previa de 0.6s al activar la Ultimate de NeonSwordRed
+    if (PreCastFreezeTimer > 0.0f)
+    {
+        PreCastFreezeTimer -= dt;
+        if (PreCastFreezeTimer <= 0.0f)
+        {
+            PreCastFreezeTimer = 0.0f;
+            if (PendingUltimateStart && activeWeapon != nullptr && !isPlasmaPiercer && nsr.Ultimate != nullptr)
+            {
+                PendingUltimateStart = false;
+                IsExecutingUltimate = true;
+                UltimateHitConnected = false;
+                startMove(nsr.Ultimate, true, 7);
+                PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, false, true, false);
+            }
+            else
+            {
+                PendingUltimateStart = false;
+                IsExecutingUltimate = false;
+            }
+        }
+        return;
+    }
+
+    // Activación exclusiva de NeonSwordRed con energía llena, sin requerir encadenamiento previo
+    if (!isPlasmaPiercer && nsr.Ultimate != nullptr && UltimateReady &&
+        !PendingUltimateStart && !IsExecutingUltimate &&
+        IsKeyPressed(Controls.weaponAttack) && hasUltimateSequence())
+    {
+        UltimateReady = false;
+        PendingUltimateStart = true;
+        PreCastFreezeTimer = 0.30f;
+        DirBuffer.clear();
+        BufferedNext = nullptr;
+        AttackBufferedInCurrentMove = false;
+        return;
+    }
+
     Move* current = PlayerCombat.GetCurrentMove();
 
     if (P->GetIsAttack() && current != nullptr)
     {
         AnimationState state = PlayerCombat.GetAnimState();
 
-        if (isNormal1Move(current))
+        if (isNormal1Move(current) || current == nsr.Ultimate)
         {
             configureMoveVisuals(current, FlipX);
         }
 
-        if (!ComboFinisherTriggered && IsKeyPressed(Controls.weaponAttack))
+        const bool isCurrentUltimate = (current == nsr.Ultimate);
+
+        if (!ComboFinisherTriggered && !isCurrentUltimate && IsKeyPressed(Controls.weaponAttack))
         {
             AttackBufferedInCurrentMove = true;
         }
 
-        if (!ComboFinisherTriggered && AttackBufferedInCurrentMove && BufferedNext == nullptr && ChainWindowTimer > 0.0f && SwordHitApplied)
+        if (!ComboFinisherTriggered && !isCurrentUltimate && AttackBufferedInCurrentMove && BufferedNext == nullptr && ChainWindowTimer > 0.0f && SwordHitApplied)
         {
             Move* candidate = resolveNextComboMove(current, ComboStep);
             if (isValidChain(current, candidate))
@@ -1146,7 +1230,6 @@ void Combat::UpdateMoveNSRPlayer1()
             }
             else
             {
-                // Si el siguiente ataque no encaja, no hace nada y aplica cooldown
                 AttackBufferedInCurrentMove = false;
                 if (isNormal1Move(current) || isNormal2Move(current))
                 {
@@ -1158,7 +1241,7 @@ void Combat::UpdateMoveNSRPlayer1()
         int total1 = current->GetAnimation1() ? current->GetAnimation1()->totalFrames : 1;
         int cancelFrame = (total1 * cancelPercent) / 100;
 
-        if (!ComboFinisherTriggered && BufferedNext != nullptr && ChainWindowTimer > 0.0f && SwordHitApplied && state.CurrentFrame1 >= cancelFrame)
+        if (!ComboFinisherTriggered && !isCurrentUltimate && BufferedNext != nullptr && ChainWindowTimer > 0.0f && SwordHitApplied && state.CurrentFrame1 >= cancelFrame)
         {
             startMove(BufferedNext, false, ComboStep + 1);
             PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, false, true, false);
@@ -1167,7 +1250,7 @@ void Combat::UpdateMoveNSRPlayer1()
 
         if (animFinished(current, state))
         {
-            if (!ComboFinisherTriggered && BufferedNext != nullptr && ChainWindowTimer > 0.0f && SwordHitApplied)
+            if (!ComboFinisherTriggered && !isCurrentUltimate && BufferedNext != nullptr && ChainWindowTimer > 0.0f && SwordHitApplied)
             {
                 startMove(BufferedNext, false, ComboStep + 1);
                 PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, false, true, false);
@@ -1176,6 +1259,10 @@ void Combat::UpdateMoveNSRPlayer1()
 
             bool wasFinisher = ComboFinisherTriggered;
             bool endedOnNormal = isNormal1Move(current) || isNormal2Move(current);
+            bool endedUltimateWithoutHit = isCurrentUltimate && !UltimateHitConnected;
+
+            IsExecutingUltimate = false;
+            UltimateHitConnected = false;
 
             PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, true);
             PlayerCombat.SetPrevMove(nullptr);
@@ -1195,11 +1282,11 @@ void Combat::UpdateMoveNSRPlayer1()
             SwordHitApplied             = false;
             P->SetIsAttack(false);
 
-            if (wasFinisher)
+            if (wasFinisher && !endedUltimateWithoutHit)
             {
                 ComboRecoveryTimer = finisherRecoveryTime;
             }
-            else if (endedOnNormal && NormalChainCooldownTimer < normalRechainCooldown)
+            else if ((endedOnNormal || endedUltimateWithoutHit) && NormalChainCooldownTimer < normalRechainCooldown)
             {
                 NormalChainCooldownTimer = normalRechainCooldown;
             }

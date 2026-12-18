@@ -56,5 +56,5 @@ class AssetManager
 // Cargar assets
 void LoadAssetsToTable(AssetManager&);
 Animation LoadAsset(Image&, int, int, float);
-
+Animation LoadStageAsset(const char* filePath, int totalFrames, int frameSpeed);
 #endif
