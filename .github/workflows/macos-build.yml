@@ -1,26 +1,24 @@
-name: macOS Build Check (test)
+name: macOS Build Test
 
 on:
   push:
     branches:
-      - prueba_macOs
-  workflow_dispatch:
+      - prueba_mac0s
+  pull_request:
+    branches:
+      - main
 
 jobs:
   build-macos:
     runs-on: macos-latest
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install raylib via Homebrew
+      - name: Check tools
         run: |
-          brew update
-          brew install raylib
-
-      - name: Compile and link
-        run: |
-          clang++ --version
           make --version
-          make -n
-          make -j$(sysctl -n hw.ncpu)
+          clang++ --version
+
+      - name: Build with Makefile
+        run: make
