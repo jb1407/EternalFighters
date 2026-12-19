@@ -234,7 +234,7 @@ void Combat::UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, 
         float punchH = 45.0f;
 
         // Ambos valores positivos mueven la cajita hacia la derecha (+X)
-        float rightPunchShiftX = 20.0f; // Ajuste extra a la derecha cuando mira a la derecha (FlipX == false)
+        float rightPunchShiftX = 30.0f; // Ajuste extra a la derecha cuando mira a la derecha (FlipX == false)
         float leftPunchShiftX  = 20.0f; // Ajuste extra a la derecha cuando mira a la izquierda (FlipX == true)
         float punchOffsetY     = 100.0f;
 
@@ -311,8 +311,8 @@ void Combat::UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, 
                 }
 
                 swordWindowActive = firstThrustWindow || secondThrustWindow;
-                swordW = 55.0f;
-                swordH = 32.0f;
+                swordW = 200.0f;
+                swordH = 55.0f;
                 swordOffsetY = 120.0f;
                 swordGapX = 5.0f;
             }
@@ -410,8 +410,8 @@ void Combat::UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, 
             // Ajustes de la cajita de estocada para PP_Special1:
             // - Mirando a la derecha (FlipX == false): negativo mueve más a la izquierda
             // - Mirando a la izquierda (FlipX == true): positivo mueve más a la derecha (más pegado a la lanza)
-            float rightSpearSp1ShiftX = 80.0f;
-            float leftSpearSp1ShiftX  = 40.0f;
+            float rightSpearSp1ShiftX = 250.0f;
+            float leftSpearSp1ShiftX  = -200.0f;
             float spearSp1OffsetY     = 135.0f;
 
             sHitX = FlipX
@@ -422,11 +422,11 @@ void Combat::UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, 
         else if (isPlasmaPiercer)
         {
             swordW = 55.0f;
-            swordH = 45.0f;
+            swordH = 75.0f;
 
             // Ajustes del cuadradito de 55x45 para la punta de la lanza
-            float rightSpearShiftX = 110.0f;   // +X mueve más a la derecha al mirar a la derecha (FlipX == false)
-            float leftSpearShiftX  = 0.0f;     // +X mueve más a la derecha al mirar a la izquierda (FlipX == true)
+            float rightSpearShiftX = 250.0f;   // +X mueve más a la derecha al mirar a la derecha (FlipX == false)
+            float leftSpearShiftX  = -200.0f;     // +X mueve más a la derecha al mirar a la izquierda (FlipX == true)
             float spearOffsetY     = 140.0f;   // Altura en Y desde PosPtr->y
 
             sHitX = FlipX
@@ -440,7 +440,7 @@ void Combat::UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, 
             float rightSwordShiftX  = 0.0f;
             float rightSwordOffsetY = 120.0f;
 
-            float leftSwordShiftX   = 0.0f;
+            float leftSwordShiftX   = 40.0f;
             float leftSwordOffsetY  = 120.0f;
 
             sHitX = FlipX

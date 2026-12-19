@@ -20,12 +20,15 @@ private:
     float respawnTimer = 0.0f;
 
     static Vector2 GetRandomPosition(int screenWidth, int screenHeight, float radius, Vector2 avoidPos);
+    static Vector2 GetRandomPosition(Rectangle spawnBounds, float radius, Vector2 avoidPos);
 
 public:
     WeaponPickup(PickupType pickupType, Texture2D pickupIcon, float pickupRadius = 44.0f, float delay = 0.5f);
 
     void Spawn(int screenWidth, int screenHeight, Vector2 avoidPos);
+    void Spawn(Rectangle spawnBounds, Vector2 avoidPos);
     void Update(float dt, int screenWidth, int screenHeight, Vector2 avoidPos);
+    void Update(float dt, Rectangle spawnBounds, Vector2 avoidPos);
     void Draw() const;
     void SetPickupAppearance(PickupType pickupType, Texture2D pickupIcon);
 

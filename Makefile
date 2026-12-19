@@ -35,6 +35,8 @@ SRC = src/main.cpp \
       src/WeaponPickup.cpp \
       src/hud.cpp \
       src/menu.cpp \
+	  src/AudioManager.cpp \
+	  src/CameraStage.cpp \
       $(shell find DESIGNAR -name "*.cpp" -not -path "*/samples/*" -not -path "*/tests/*")
 
 OBJ = $(SRC:.cpp=.o)

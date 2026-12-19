@@ -971,19 +971,19 @@ void EnemyAI::ConfigureWeaponVisuals(Move* mv) {
         if (mv == activeSet.Normal1) {
             depthSwapStart = 0;
             depthSwapEnd = 999;
-            applyLayerOffset(CPUOffSet1, 0.0f, 0.0f, -100.0f, 0.0f);
+            applyLayerOffset(CPUOffSet1, -70.0f, -100.0f, -200.0f, -125.0f);
         } else if (mv == activeSet.Normal2) {
             depthSwapStart = 0;
             depthSwapEnd = 999;
-            applyLayerOffset(CPUOffSet1, 0.0f, 0.0f, -50.0f, 0.0f);
+            applyLayerOffset(CPUOffSet1, -70.0f, -100.0f, -200.0f, -125.0f);
         } else if (mv == activeSet.Special1) {
             depthSwapStart = 0;
             depthSwapEnd = 999;
-            applyLayerOffset(CPUOffSet1, 0.0f, 0.0f, -50.0f, 0.0f);
+            applyLayerOffset(CPUOffSet1, -50.0f, 75.0f, -50.0f, 0.0f);
         } else if (mv == activeSet.Special2) {
             depthSwapStart = 0;
             depthSwapEnd = 999;
-            applyLayerOffset(CPUOffSet1, 0.0f, 0.0f, -50.0f, 0.0f);
+            applyLayerOffset(CPUOffSet1, -50.0f, 0.0f, -125.0f, 0.0f);
         }
         return;
     }
@@ -1564,7 +1564,7 @@ float EnemyAI::GetWeaponSwapCharges() const { return weaponSwapCharges; }
 float EnemyAI::GetMaxWeaponSwapCharges() const { return maxWeaponSwapCharges; }
 
 void EnemyAI::AddSwapChargeFromDamage(float energyGain) {
-        float gain = energyGain * 1.10f * 0.05f;
+        float gain = energyGain * 0.55f * 0.05f;
         weaponSwapCharges += gain;
         if (weaponSwapCharges > maxWeaponSwapCharges) weaponSwapCharges = maxWeaponSwapCharges;
     }

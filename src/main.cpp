@@ -152,6 +152,13 @@ int main()
     };
     stageCamera.Init(screenWidth, screenHeight, stageCfg);
 
+    const Rectangle pickupSpawnBounds{
+        stageCfg.width * 0.24f,
+        stageCfg.height * 0.26f,
+        stageCfg.width * 0.52f,
+        stageCfg.height * 0.48f
+    };
+
     const int stageW = static_cast<int>(stageCfg.width);
     const int stageH = static_cast<int>(stageCfg.height);
 
@@ -315,7 +322,7 @@ int main()
     UltimateCinematicState p2Cinematic{};
 
     auto addSwapChargeFromHit = [&](float& swapCharges, float energyGain) {
-        float gain = energyGain * 1.10f * 0.05f;
+        float gain = energyGain * 0.55f * 0.05f;
         swapCharges = std::min(maxWeaponSwapCharges, swapCharges + gain);
     };
 
@@ -687,7 +694,7 @@ int main()
         }
 
         rollRandomPickup();
-        weaponPickup.Spawn(stageW, stageH, {PlayerPosition.x + 57.5f, PlayerPosition.y + 100.0f});
+        weaponPickup.Spawn(pickupSpawnBounds, {PlayerPosition.x + 57.5f, PlayerPosition.y + 100.0f});
         p1Combat.UpdateMoveNSRPlayer1();
         p2Combat.UpdateMoveNSRPlayer1();
 
@@ -780,7 +787,7 @@ int main()
         }
 
         rollRandomPickup();
-        weaponPickup.Spawn(stageW, stageH, {PlayerPosition.x + 57.5f, PlayerPosition.y + 100.0f});
+        weaponPickup.Spawn(pickupSpawnBounds, {PlayerPosition.x + 57.5f, PlayerPosition.y + 100.0f});
         p1Combat.UpdateMoveNSRPlayer1();
         p2Combat.UpdateMoveNSRPlayer1();
 
@@ -1130,7 +1137,7 @@ int main()
             {
                 bool wasPickupActive = weaponPickup.IsActive();
                 Vector2 p1Center = {PlayerPosition.x + 57.5f, PlayerPosition.y + 100.0f};
-                weaponPickup.Update(dt, stageW, stageH, p1Center);
+                weaponPickup.Update(dt, pickupSpawnBounds, p1Center);
                 if (!wasPickupActive && weaponPickup.IsActive()) rollRandomPickup();
                 ClampPositionToStage(PlayerPosition, stageCfg.width, stageCfg.height);
 
@@ -1310,7 +1317,6 @@ int main()
                 p1Combat.UpdatePlayerHurtbox();
                 p2Combat.UpdatePlayerHurtbox();
 
-                // P1 -> P2
                 if (p1HitStunTimer <= 0.0f && p2InvulnTimer <= 0.0f && !anyPreFreezeActive)
                 {
                     bool p1HitConnected = false;
@@ -1390,7 +1396,6 @@ int main()
                     }
                 }
 
-                // P2 -> P1
                 if (p2HitStunTimer <= 0.0f && p1InvulnTimer <= 0.0f && !anyPreFreezeActive)
                 {
                     bool p2HitConnected = false;
@@ -1510,7 +1515,6 @@ int main()
                 p1Combat.UpdatePlayerHurtbox();
                 Rectangle botHurtbox = {enemyAI.GetPosition().x, enemyAI.GetPosition().y, 115.0f, 200.0f};
 
-                // P1 -> Bot
                 if (p1HitStunTimer <= 0.0f && !enemyAI.IsInvulnerable() && !anyPreFreezeActive)
                 {
                     bool p1HitConnected = false;
@@ -1558,7 +1562,6 @@ int main()
                     }
                 }
 
-                // Bot -> P1
                 if (p1InvulnTimer <= 0.0f && !anyPreFreezeActive)
                 {
                     int botDmg = 0;
