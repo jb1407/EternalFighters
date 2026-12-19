@@ -1,28 +1,39 @@
 # Configuración del compilador y banderas
-CXX = g++
+CXX ?= g++
 CXXFLAGS = -std=c++17 -Wall -Iinclude -Isrc -IDESIGNAR/include -IDESIGNAR/src -IDESIGNAR
 
-# Detección de sistema operativo (Windows / MSYS2 UCRT64 vs Linux / WSL)
+# Detección de sistema operativo (Windows / MSYS2 vs macOS / Darwin vs Linux / WSL)
 ifeq ($(OS),Windows_NT)
 	DETECTED_OS := Windows
 else
 	UNAME_S := $(shell uname -s)
-	ifneq (,$(findstring MINGW,$(UNAME_S)))
+	ifneq ((findstringMINGW,(UNAME_S)),)
 		DETECTED_OS := Windows
-	else ifneq (,$(findstring MSYS,$(UNAME_S)))
+	else ifneq ((findstringMSYS,(UNAME_S)),)
 		DETECTED_OS := Windows
+	else ifeq ($(UNAME_S),Darwin)
+		DETECTED_OS := macOS
 	else
 		DETECTED_OS := Linux
 	endif
 endif
 
-# Banderas de enlace según plataforma
+# Banderas de compilación y enlace según plataforma
 ifeq ($(DETECTED_OS),Windows)
 	TARGET = game.exe
 	LDFLAGS = -lraylib -lopengl32 -lgdi32 -lwinmm
 else
-	TARGET = game
-	LDFLAGS = lib/libraylib.a -lGL -lm -lpthread -ldl -lrt -lX11
+	ifeq ($(DETECTED_OS),macOS)
+		TARGET = game
+		# Rutas típicas de Homebrew en Apple Silicon (/opt/homebrew) e Intel (/usr/local)
+		CXXFLAGS += -I/opt/homebrew/include -I/usr/local/include
+		LDFLAGS = -L/opt/homebrew/lib -L/usr/local/lib -lraylib \
+		          -framework OpenGL -framework Cocoa -framework IOKit -framework CoreVideo \
+		          -framework CoreAudio -framework AudioToolbox
+	else
+		TARGET = game
+		LDFLAGS = lib/libraylib.a -lGL -lm -lpthread -ldl -lrt -lX11
+	endif
 endif
 
 SRC = src/main.cpp \
@@ -35,11 +46,13 @@ SRC = src/main.cpp \
       src/WeaponPickup.cpp \
       src/hud.cpp \
       src/menu.cpp \
-	  src/AudioManager.cpp \
-	  src/CameraStage.cpp \
+      src/AudioManager.cpp \
+      src/CameraStage.cpp \
       $(shell find DESIGNAR -name "*.cpp" -not -path "*/samples/*" -not -path "*/tests/*")
 
 OBJ = $(SRC:.cpp=.o)
+
+.PHONY: all run clean
 
 # Regla principal
 all: $(TARGET)
@@ -59,4 +72,5 @@ run: all
 # Limpieza total de binarios y archivos objeto
 clean:
 	find src -name "*.o" -delete
+	find DESIGNAR -name "*.o" -delete
 	rm -f $(TARGET)
