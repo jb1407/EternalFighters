@@ -3,7 +3,7 @@ name: macOS Build Check (test)
 on:
   push:
     branches:
-      - ci/macos-respaldo-250575b
+      - prueba_macOs
   workflow_dispatch:
 
 jobs:
