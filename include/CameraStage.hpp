@@ -22,8 +22,14 @@ struct StageCameraRig
     Camera2D camera{};
     bool initialized = false;
 
+    float shakeTimer = 0.0f;
+    float shakeDuration = 0.0f;
+    float shakeIntensity = 0.0f;
+    Vector2 shakeOffset{ 0.0f, 0.0f };
+
     void Init(int viewWidth, int viewHeight, const StageConfig& cfg);
     void Reset(Vector2 p1Center, Vector2 p2Center);
+    void TriggerShake(float intensity, float duration);
     void Update(Vector2 p1Center, Vector2 p2Center, int viewWidth, int viewHeight, float dt, bool freezeZoom = false);
     void ClampEntity(Vector2& topLeftPos, Vector2 size) const;
     Vector2 GetSpawnCenter(Vector2 avoidPos, float radius) const;

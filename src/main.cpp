@@ -10,6 +10,7 @@
 #include "enemyAI.hpp"
 #include "hitbox.hpp"
 #include "WeaponPickup.hpp"
+#include "ParticleSystem.hpp"
 #include "hud.hpp"
 #include "menu.hpp"
 
@@ -152,6 +153,9 @@ int main()
     };
     stageCamera.Init(screenWidth, screenHeight, stageCfg);
 
+    ParticleSystem particles;
+    float ultFreezeParticleTimer = 0.0f;
+
     const Rectangle pickupSpawnBounds{
         stageCfg.width * 0.24f,
         stageCfg.height * 0.26f,
@@ -237,12 +241,15 @@ int main()
     Combat p1Combat(&player1, 0, 0, false, 0.0f, false, 0);
     p1Combat.SetPositionPointers(&PlayerPosition, &PlayerOffSet1, &PlayerOffSet2);
     p1Combat.SetControls(CombatControls{KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_U, KEY_I, KEY_O});
+    p1Combat.SetAudioManager(&audioManager);
 
     Combat p2Combat(&player2, 0, 0, true, 0.0f, false, 0);
     p2Combat.SetPositionPointers(&Player2Position, &Player2OffSet1, &Player2OffSet2);
     p2Combat.SetControls(CombatControls{KEY_W, KEY_S, KEY_A, KEY_D, KEY_F, KEY_G, KEY_H});
+    p2Combat.SetAudioManager(&audioManager);
 
     EnemyAI enemyAI(rivalStartX, rivalStartY, assetManager, Difficulty::MEDIUM);
+    enemyAI.SetAudioManager(&audioManager);
 
     WeaponPickup weaponPickup(PickupType::SWORD, swordPickupIcon, 44.0f, 0.5f);
 
@@ -255,6 +262,19 @@ int main()
         else
         {
             weaponPickup.SetPickupAppearance(PickupType::SWORD, swordPickupIcon);
+        }
+    };
+
+    auto spawnWeaponAttackParticles = [&](Player& attacker, Weapon* spearRef, Vector2 hitCenter, bool flipX) {
+        Weapon* active = GetActiveWeaponPtr(attacker);
+        if (active == nullptr) return;
+        if (active == spearRef || active->GetWeaponName() == "PlasmaPiercer")
+        {
+            particles.SpawnSpearBurst(hitCenter, flipX, 14);
+        }
+        else
+        {
+            particles.SpawnSwordBurst(hitCenter, flipX, 14);
         }
     };
 
@@ -394,6 +414,9 @@ int main()
                           Vector2 rivalPos) -> bool {
         if (hitStun <= 0.0f || sEnergy < shieldThirdCost) return false;
 
+        Vector2 oldCenter{ selfPos.x + 57.5f, selfPos.y + 100.0f };
+        particles.SpawnSwapBurst(oldCenter, true, 22);
+
         sEnergy -= shieldThirdCost;
         sCap = std::min(sCap, sEnergy);
         sCapTimer = shieldCapPenaltyDuration;
@@ -406,6 +429,11 @@ int main()
         ClampPositionToStage(selfPos, stageCfg.width, stageCfg.height);
         selfOff1 = selfPos;
         selfOff2 = selfPos;
+
+        Vector2 newCenter{ selfPos.x + 57.5f, selfPos.y + 100.0f };
+        particles.SpawnSwapBurst(newCenter, false, 22);
+
+        audioManager.PlaySfx(SfxId::SWAP_CLOAK, 0.04f);
 
         selfCombat.SetFlipX(rivalPos.x < selfPos.x);
         selfCombat.SetShieldActive(false);
@@ -500,6 +528,7 @@ int main()
             {
                 cin.damageApplied = true;
                 int ultDmg = static_cast<int>(std::round(playerMaxHealth * 0.30f));
+                stageCamera.TriggerShake(14.0f, 0.28f);
                 if (attackerIdx == 1)
                 {
                     if (esDosJugadores)
@@ -556,6 +585,7 @@ int main()
         fightBannerTimer = 0.0f;
         drawP1Visible = true;
         drawP2Visible = true;
+        audioManager.SetPaused(false);
 
         if (p1RoundWins > p2RoundWins) matchOutcome = 1;
         else if (p2RoundWins > p1RoundWins) matchOutcome = 2;
@@ -605,6 +635,8 @@ int main()
     };
 
     auto resetMatchState = [&]() {
+        particles.Clear();
+        ultFreezeParticleTimer = 0.0f;
         currentRound = 1;
         stageState.currentFrame = 0;
         stageState.ticksCounter = 0;
@@ -707,6 +739,8 @@ int main()
     };
 
     auto resetRoundState = [&]() {
+        particles.Clear();
+        ultFreezeParticleTimer = 0.0f;
         roundTimer = roundDuration;
         stageState.unlockedThisRound = false;
         isPaused = false;
@@ -856,6 +890,7 @@ int main()
         if (!isPreFightCountdown && !isRoundTransition && !matchEnded && IsKeyPressed(KEY_SPACE))
         {
             isPaused = !isPaused;
+            audioManager.SetPaused(isPaused);
         }
 
         if (isPaused && !matchEnded && IsKeyPressed(KEY_Q))
@@ -865,6 +900,7 @@ int main()
             matchOutcome = 0;
             isPreFightCountdown = false;
             fightBannerTimer = 0.0f;
+            audioManager.SetPaused(false);
             audioManager.StopAll(false);
             currentScreen = SCREEN_MAIN_MENU;
             continue;
@@ -874,6 +910,7 @@ int main()
         {
             if (IsKeyPressed(KEY_R))
             {
+                audioManager.SetPaused(false);
                 audioManager.OnExitVictoryScreen();
                 resetMatchState();
             }
@@ -882,6 +919,7 @@ int main()
                 isPaused = false;
                 matchEnded = false;
                 matchOutcome = 0;
+                audioManager.SetPaused(false);
                 audioManager.OnExitVictoryScreen();
                 currentScreen = SCREEN_MAIN_MENU;
                 continue;
@@ -915,6 +953,32 @@ int main()
 
         bool anyCinematicActive = p1Cinematic.active || p2Cinematic.active;
         bool canSimulateCombat = (!isPaused && !isPreFightCountdown && !isRoundTransition && !matchEnded);
+
+        if (canSimulateCombat && anyPreFreezeActive)
+        {
+            ultFreezeParticleTimer -= rawDt;
+            if (ultFreezeParticleTimer <= 0.0f)
+            {
+                ultFreezeParticleTimer = 0.08f;
+                if (p1Combat.IsUltimatePreFreezeActive())
+                {
+                    particles.SpawnUltimateChargeBurst({ PlayerPosition.x + 57.5f, PlayerPosition.y + 100.0f }, 16);
+                }
+                if (p2Combat.IsUltimatePreFreezeActive())
+                {
+                    particles.SpawnUltimateChargeBurst({ Player2Position.x + 57.5f, Player2Position.y + 100.0f }, 16);
+                }
+            }
+        }
+        else
+        {
+            ultFreezeParticleTimer = 0.0f;
+        }
+
+        if (canSimulateCombat)
+        {
+            particles.Update(rawDt);
+        }
 
         if (canSimulateCombat)
         {
@@ -1187,7 +1251,8 @@ int main()
         Vector2 p2CamCenter = esDosJugadores
             ? Vector2{ Player2Position.x + 57.5f, Player2Position.y + 100.0f }
             : Vector2{ enemyAI.GetPosition().x + 57.5f, enemyAI.GetPosition().y + 100.0f };
-        stageCamera.Update(p1CamCenter, p2CamCenter, screenWidth, screenHeight, rawDt, anyPreFreezeActive);
+        float shakeDt = isPaused ? 0.0f : rawDt;
+        stageCamera.Update(p1CamCenter, p2CamCenter, screenWidth, screenHeight, shakeDt, anyPreFreezeActive);
 
         BeginDrawing();
         ClearBackground(GetRoundStageColor(currentRound));
@@ -1324,12 +1389,20 @@ int main()
                     bool p1HitWasSpecial = IsWeaponSpecialMove(p1Combat);
                     float p1GainedEnergy = 0.0f;
                     bool dealtRealDmg = false;
+                    Vector2 p2Center{ Player2Position.x + 57.5f, Player2Position.y + 100.0f };
 
                     p1Combat.UpdatePlayerHitboxes(dt, p2Combat.GetPlayerHurtbox().GetRect(), [&](float dmg, float energyGain) {
-                        if (dmg <= 1.0f && energyGain <= 1.0f) p1HitWasPunch = true;
+                        bool isPunch = (dmg <= 1.0f && energyGain <= 1.0f);
+                        if (isPunch) p1HitWasPunch = true;
                         applyDamageWithShield(player2, p2Combat, p2ShieldEnergy, p2ShieldRegenDelay, p2HitStunTimer, dmg, dealtRealDmg);
                         p1GainedEnergy += energyGain;
                         p1HitConnected = true;
+
+                        stageCamera.TriggerShake(isPunch ? 5.5f : 10.5f, isPunch ? 0.12f : 0.20f);
+                        if (!isPunch)
+                        {
+                            spawnWeaponAttackParticles(player1, &p1PlasmaPiercer, p2Center, p1Combat.GetFlipX());
+                        }
                     });
 
                     if (p1Combat.ConsumeUltimateConnected())
@@ -1405,10 +1478,17 @@ int main()
                     bool dealtRealDmg = false;
 
                     p2Combat.UpdatePlayerHitboxes(dt, p1Combat.GetPlayerHurtbox().GetRect(), [&](float dmg, float energyGain) {
-                        if (dmg <= 1.0f && energyGain <= 1.0f) p2HitWasPunch = true;
+                        bool isPunch = (dmg <= 1.0f && energyGain <= 1.0f);
+                        if (isPunch) p2HitWasPunch = true;
                         applyDamageWithShield(player1, p1Combat, p1ShieldEnergy, p1ShieldRegenDelay, p1HitStunTimer, dmg, dealtRealDmg);
                         p2GainedEnergy += energyGain;
                         p2HitConnected = true;
+
+                        stageCamera.TriggerShake(isPunch ? 5.5f : 10.5f, isPunch ? 0.12f : 0.20f);
+                        if (!isPunch)
+                        {
+                            spawnWeaponAttackParticles(player2, &p2PlasmaPiercer, p1Center, p2Combat.GetFlipX());
+                        }
                     });
 
                     if (p2Combat.ConsumeUltimateConnected())
@@ -1522,11 +1602,18 @@ int main()
                     bool p1HitWasSpecial = IsWeaponSpecialMove(p1Combat);
                     float p1GainedEnergy = 0.0f;
                     p1Combat.UpdatePlayerHitboxes(dt, botHurtbox, [&](float dmg, float energyGain) {
-                        if (dmg <= 1.0f && energyGain <= 1.0f) p1HitWasPunch = true;
-                        float appliedBotStun = p1HitWasPunch ? playerHitStunDuration : (p1HitWasSpecial ? specialHitStunDuration : playerHitStunDuration);
-                        enemyAI.ApplyHitFrom(p1Center.x, dmg, p1HitWasPunch, appliedBotStun);
+                        bool isPunch = (dmg <= 1.0f && energyGain <= 1.0f);
+                        if (isPunch) p1HitWasPunch = true;
+                        float appliedBotStun = isPunch ? playerHitStunDuration : (p1HitWasSpecial ? specialHitStunDuration : playerHitStunDuration);
+                        enemyAI.ApplyHitFrom(p1Center.x, dmg, isPunch, appliedBotStun);
                         p1GainedEnergy += energyGain;
                         p1HitConnected = true;
+
+                        stageCamera.TriggerShake(isPunch ? 5.5f : 10.5f, isPunch ? 0.12f : 0.20f);
+                        if (!isPunch)
+                        {
+                            spawnWeaponAttackParticles(player1, &p1PlasmaPiercer, rivalCenter, p1Combat.GetFlipX());
+                        }
                     });
 
                     if (p1Combat.ConsumeUltimateConnected())
@@ -1571,6 +1658,18 @@ int main()
                         bool dealtRealDmg = false;
                         applyDamageWithShield(player1, p1Combat, p1ShieldEnergy, p1ShieldRegenDelay, p1HitStunTimer, static_cast<float>(botDmg), dealtRealDmg);
                         enemyAI.AddSwapChargeFromDamage(botEnergyGain);
+
+                        bool botHitWasPunch = (botDmg <= 1);
+                        stageCamera.TriggerShake(botHitWasPunch ? 5.5f : 10.5f, botHitWasPunch ? 0.12f : 0.20f);
+                        if (!botHitWasPunch && enemyAI.HasWeapon())
+                        {
+                            Weapon* botWeap = enemyAI.GetCurrentWeapon();
+                            if (botWeap != nullptr && botWeap->GetWeaponName() == "PlasmaPiercer")
+                                particles.SpawnSpearBurst(p1Center, enemyAI.GetFlipX(), 14);
+                            else
+                                particles.SpawnSwordBurst(p1Center, enemyAI.GetFlipX(), 14);
+                        }
+
                         if (p2Energy < maxEnergy)
                         {
                             p2Energy += botEnergyGain * energyGainMultiplier;
@@ -1586,7 +1685,6 @@ int main()
                         {
                             p1Combat.ForceNeutralOnHitStun();
                             p1KnockbackDirX = (rivalCenter.x <= p1Center.x) ? 1.0f : -1.0f;
-                            bool botHitWasPunch = (botDmg <= 1);
                             p1LastHitWasPunch = botHitWasPunch;
                             p1KnockbackSpeed = botHitWasPunch ? punchKnockbackSpeed : weaponKnockbackSpeed;
 
@@ -1676,6 +1774,8 @@ int main()
                 }
             }
         }
+
+        particles.Draw();
 
         if (showHitboxes)
         {
@@ -1825,7 +1925,7 @@ int main()
             DrawText(
                 TextFormat(
                     "P1->BOT | Arma:%s (%.1fs) | W1:%s (%.1fs) | W2:%s (%.1fs) | Mov:%s | Atk:%d | Hits:%d %s",
-                    weapLabel, p1ActiveTimer, w1Name, p1Weapon1Timer, w2Name, p2Weapon2Timer,
+                    weapLabel, p1ActiveTimer, w1Name, p1Weapon1Timer, w2Name, p1Weapon2Timer,
                     moveName, player1.GetIsAttack() ? 1 : 0, p1BotHitCount,
                     (p1BotHitFlashTimer > 0.0f) ? "[HIT!]" : ""
                 ),

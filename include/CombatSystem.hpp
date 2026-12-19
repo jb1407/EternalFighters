@@ -6,6 +6,8 @@
 #include "PlayerAndWeapons.hpp"
 #include "hitbox.hpp"
 
+class AudioManager;
+
 struct CombatControls
 {
     KeyboardKey up = KEY_UP;
@@ -101,6 +103,8 @@ private:
     bool UltimateHitConnected = false;
     float UltimateFreezeTimer = 0.0f;
 
+    AudioManager* AudioPtr = nullptr;
+    bool NeonBurstSfxPlayed = false;
 
 public:
     Combat() = delete;
@@ -108,6 +112,8 @@ public:
     Combat& operator=(const Combat&) = delete;
 
     Combat(Player*, int, int, bool, float, bool, int);
+
+    void SetAudioManager(AudioManager* audio) { AudioPtr = audio; }
 
     void SetPositionPointers(Vector2* pos, Vector2* off1, Vector2* off2);
     void SetControls(const CombatControls& controls);
@@ -149,7 +155,7 @@ public:
     bool IsComboFinisherActive() const { return ComboFinisherTriggered; }
     bool IsInComboRecovery() const { return ComboRecoveryTimer > 0.0f; }
     void ConsumeComboFinisher() { ComboFinisherTriggered = false; }
-    
+
     bool IsShieldActive() const { return IsShielding; }
     void SetShieldActive(bool active) {
         IsShielding = active;

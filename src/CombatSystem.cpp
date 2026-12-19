@@ -1,4 +1,5 @@
 #include "CombatSystem.hpp"
+#include "AudioManager.hpp"
 #include <cmath>
 #include <deque>
 #include <string>
@@ -32,7 +33,6 @@ MoveSetWeapons MoveSetData::NeonSwordRedMoves(AssetManager& AssetManager, Vector
     Move* NeonBurst = new Move("NeonBurst", AssetManager.Search("NSR_Special2(Character)"), AssetManager.Search("NSR_Special2(Sword)"), AssetManager.Search("NSR_Special2(Courteous)"), V1, V2, V3);
     Move* PiercedByLight = new Move("PiercedByLight", AssetManager.Search("NSR_Ultimate(Character)"), AssetManager.Search("NSR_Ultimate(Sword)"), nullptr, V1, V2, nullptr);
 
-    // Encadenamientos misma arma y cruzados con PlasmaPiercer
     Thrust->AddAllowedFollowUp("RotaryCut");
     Thrust->AddAllowedFollowUp("PP_Normal2");
 
@@ -65,7 +65,6 @@ MoveSetWeapons MoveSetData::PlasmaPiercerMoves(AssetManager& AssetManager, Vecto
     Move* PP_Special1 = new Move("PP_Special1", AssetManager.Search("PP_Special1(Character)"), AssetManager.Search("PP_Special1(PP)"), nullptr, V1, V2, nullptr);
     Move* PP_Special2 = new Move("PP_Special2", AssetManager.Search("PP_Special2(Character)"), AssetManager.Search("PP_Special2(PP)"), nullptr, V1, V2, nullptr);
 
-    // Encadenamientos misma arma y cruzados con NeonSwordRed
     PP_Normal1->AddAllowedFollowUp("PP_Normal2");
     PP_Normal1->AddAllowedFollowUp("RotaryCut");
 
@@ -183,6 +182,7 @@ void Combat::ForceNeutralOnHitStun()
     IsExecutingUltimate = false;
     UltimateHitConnected = false;
     UltimateFreezeTimer = 0.0f;
+    NeonBurstSfxPlayed = false;
 
     P->SetIsAttack(false);
 }
@@ -233,9 +233,8 @@ void Combat::UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, 
         float punchW = 55.0f;
         float punchH = 45.0f;
 
-        // Ambos valores positivos mueven la cajita hacia la derecha (+X)
-        float rightPunchShiftX = 30.0f; // Ajuste extra a la derecha cuando mira a la derecha (FlipX == false)
-        float leftPunchShiftX  = 20.0f; // Ajuste extra a la derecha cuando mira a la izquierda (FlipX == true)
+        float rightPunchShiftX = 30.0f;
+        float leftPunchShiftX  = 20.0f;
         float punchOffsetY     = 100.0f;
 
         float hitX = FlipX
@@ -247,6 +246,7 @@ void Combat::UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, 
 
         if (!PunchHitApplied && PunchHitbox.CheckCollision(targetHurtboxRect))
         {
+            if (AudioPtr != nullptr) AudioPtr->PlaySfx(SfxId::PUNCH_HIT, 0.08f);
             if (onDealDamage) onDealDamage(1.0f, 1.0f);
             PunchHitApplied = true;
         }
@@ -297,8 +297,7 @@ void Combat::UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, 
                 bool firstThrustWindow  = (animFrame1 >= 5 && animFrame1 < 6);
                 bool secondThrustWindow = (animFrame1 >= 18 && animFrame1 < 19);
 
-                // Rastrea la fase para reiniciar SwordHitApplied al llegar a la segunda estocada
-                static int lastSpearThrustPhase = 0; // 0: fuera/giro, 1: 1ra estocada, 2: 2da estocada
+                static int lastSpearThrustPhase = 0;
                 int currentPhase = firstThrustWindow ? 1 : (secondThrustWindow ? 2 : 0);
 
                 if (currentPhase != lastSpearThrustPhase)
@@ -319,7 +318,6 @@ void Combat::UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, 
             else
             {
                 swordWindowActive = (animFrame1 >= 2 && animFrame1 <= 4);
-                // Barra completa de la espada para Normal1 con desplazamiento simétrico por lado
                 isSwordNormal1Box = true;
                 swordW = 200.0f;
                 swordH = 32.0f;
@@ -389,7 +387,7 @@ void Combat::UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, 
             swordH = 90.0f;
             swordOffsetY = 55.0f;
             swordGapX = 0.0f;
-            swordDamage = 0.0f; // El 30% de vida máxima se aplica en la cinemática al fotograma >= 30
+            swordDamage = 0.0f;
             swordEnergyGain = 0.0f;
             swordWindowActive = (animFrame1 >= 4 && animFrame1 <= 8);
         }
@@ -407,9 +405,6 @@ void Combat::UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, 
 
         if (isSpearSpecial1Box)
         {
-            // Ajustes de la cajita de estocada para PP_Special1:
-            // - Mirando a la derecha (FlipX == false): negativo mueve más a la izquierda
-            // - Mirando a la izquierda (FlipX == true): positivo mueve más a la derecha (más pegado a la lanza)
             float rightSpearSp1ShiftX = 250.0f;
             float leftSpearSp1ShiftX  = -200.0f;
             float spearSp1OffsetY     = 135.0f;
@@ -424,10 +419,9 @@ void Combat::UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, 
             swordW = 55.0f;
             swordH = 75.0f;
 
-            // Ajustes del cuadradito de 55x45 para la punta de la lanza
-            float rightSpearShiftX = 250.0f;   // +X mueve más a la derecha al mirar a la derecha (FlipX == false)
-            float leftSpearShiftX  = -200.0f;     // +X mueve más a la derecha al mirar a la izquierda (FlipX == true)
-            float spearOffsetY     = 140.0f;   // Altura en Y desde PosPtr->y
+            float rightSpearShiftX = 250.0f;
+            float leftSpearShiftX  = -200.0f;
+            float spearOffsetY     = 140.0f;
 
             sHitX = FlipX
                         ? (PosPtr->x - swordW - 5.0f + leftSpearShiftX)
@@ -436,7 +430,6 @@ void Combat::UpdatePlayerHitboxes(float dt, const Rectangle& targetHurtboxRect, 
         }
         else if (isSwordNormal1Box)
         {
-            // Barra completa (200x32) para Normal1 de la espada:
             float rightSwordShiftX  = 0.0f;
             float rightSwordOffsetY = 120.0f;
 
@@ -531,6 +524,7 @@ void Combat::OnWeaponSwapped()
     IsExecutingUltimate = false;
     UltimateHitConnected = false;
     UltimateFreezeTimer = 0.0f;
+    NeonBurstSfxPlayed = false;
 
     P->SetIsAttack(false);
 }
@@ -592,8 +586,7 @@ void Combat::UpdateMoveBasePlayer1()
             return;
         }
     }
-    
-    // Evita que P->GetIsAttack() quede colgado si ya no está ejecutando Punch ni BackWard
+
     if (P->GetIsAttack() && current != base.Punch && current != base.BackWard)
     {
         P->SetIsAttack(false);
@@ -680,6 +673,8 @@ void Combat::UpdateMoveBasePlayer1()
         PunchHitApplied = false;
         PunchHitbox.SetActive(false);
 
+        if (AudioPtr != nullptr) AudioPtr->PlaySfx(SfxId::PUNCH_HIT, 0.12f);
+
         P->SetIsAttack(true);
         PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, false, true, false);
         return;
@@ -749,10 +744,10 @@ void Combat::UpdateMoveBasePlayer1()
 
 void Combat::UpdateMoveNSRPlayer1()
 {
-    static const float normalChainWindow = 0.80f;      // Base para normales (0.8s)
-    static const float specialChainWindow = 1.00f;     // Tras detectar/ejecutar un especial (1.0s)
-    static const float normalRechainCooldown = 0.75f;  // Cooldown tras Normal2 sin especial o encadenamiento inválido
-    static const float finisherRecoveryTime = 1.50f;   // Tiempo sin poder atacar tras rematar el combo
+    static const float normalChainWindow = 0.80f;
+    static const float specialChainWindow = 1.00f;
+    static const float normalRechainCooldown = 0.75f;
+    static const float finisherRecoveryTime = 1.50f;
     static const int cancelPercent = 50;
 
     float dt = GetFrameTime();
@@ -763,7 +758,6 @@ void Combat::UpdateMoveNSRPlayer1()
         if (NormalChainCooldownTimer < 0.0f) NormalChainCooldownTimer = 0.0f;
     }
 
-    // Si el atacante acaba de cerrar un combo con remate final, bloquea cualquier ataque hasta que pase el cooldown
     if (ComboRecoveryTimer > 0.0f)
     {
         ComboRecoveryTimer -= dt;
@@ -907,10 +901,10 @@ void Combat::UpdateMoveNSRPlayer1()
         for (const auto& item : DirBuffer)
         {
             if ((now - item.time) > 1.25f) continue;
-            if (step == 0 && item.dir == 3)      step = 1; // Abajo
-            else if (step == 1 && item.dir == 2) step = 2; // Atrás
-            else if (step == 2 && item.dir == 3) step = 3; // Abajo
-            else if (step == 3 && item.dir == 1) return true; // Adelante
+            if (step == 0 && item.dir == 3)      step = 1;
+            else if (step == 1 && item.dir == 2) step = 2;
+            else if (step == 2 && item.dir == 3) step = 3;
+            else if (step == 3 && item.dir == 1) return true;
         }
         return false;
     };
@@ -931,6 +925,43 @@ void Combat::UpdateMoveNSRPlayer1()
         if (mv == nullptr) return false;
         const std::string name = mv->GetAtName();
         return (name == "RotaryCut" || name == "PP_Normal2");
+    };
+
+    auto playMoveSfx = [&](Move* mv) {
+        if (AudioPtr == nullptr || mv == nullptr) return;
+        const std::string name = mv->GetAtName();
+        if (name == "Thrust" || name == "RotaryCut")
+        {
+            AudioPtr->PlaySwordCutRandom();
+        }
+        else if (name == "CrimsonOrbit")
+        {
+            AudioPtr->PlaySfx(SfxId::SWORD_CRIMSON_ORBIT, 0.03f);
+        }
+        else if (name == "NeonBurst")
+        {
+            AudioPtr->PlaySfx(SfxId::SWORD_NEON_BURST_3X, 0.03f);
+        }
+        else if (name == "PP_Normal1")
+        {
+            AudioPtr->PlaySfx(SfxId::SPEAR_THRUST_1, 0.05f);
+        }
+        else if (name == "PP_Normal2")
+        {
+            AudioPtr->PlaySfx(SfxId::SPEAR_SPIN_2, 0.05f);
+        }
+        else if (name == "PP_Special1")
+        {
+            AudioPtr->PlaySfx(SfxId::SPEAR_SHADOW_MANTLE, 0.03f);
+        }
+        else if (name == "PP_Special2")
+        {
+            AudioPtr->PlaySfx(SfxId::SPEAR_THROW_FADE, 0.03f);
+        }
+        else if (name == "PiercedByLight")
+        {
+            AudioPtr->PlaySfx(SfxId::ULTIMATE_KOF, 0.0f);
+        }
     };
 
     auto resolveSpecialFromBuffer = [&]() -> Move* {
@@ -1140,9 +1171,12 @@ void Combat::UpdateMoveNSRPlayer1()
         ComboStep = nextStep;
         SwordHitApplied = false;
         AttackBufferedInCurrentMove = false;
+        NeonBurstSfxPlayed = false;
         PlayerCombat.SetPrevMove(PlayerCombat.GetCurrentMove());
         PlayerCombat.SetCurrentMove(next);
         if (!PlayerCombat.ValidateMove()) return;
+
+        playMoveSfx(next);
 
         P->SetIsAttack(true);
         BufferedNext = nullptr;
@@ -1161,7 +1195,6 @@ void Combat::UpdateMoveNSRPlayer1()
         return f1 && f2 && f3;
     };
 
-    // Pausa previa de 0.6s al activar la Ultimate de NeonSwordRed
     if (PreCastFreezeTimer > 0.0f)
     {
         PreCastFreezeTimer -= dt;
@@ -1185,7 +1218,6 @@ void Combat::UpdateMoveNSRPlayer1()
         return;
     }
 
-    // Activación exclusiva de NeonSwordRed con energía llena, sin requerir encadenamiento previo
     if (!isPlasmaPiercer && nsr.Ultimate != nullptr && UltimateReady &&
         !PendingUltimateStart && !IsExecutingUltimate &&
         IsKeyPressed(Controls.weaponAttack) && hasUltimateSequence())
@@ -1263,6 +1295,7 @@ void Combat::UpdateMoveNSRPlayer1()
 
             IsExecutingUltimate = false;
             UltimateHitConnected = false;
+            NeonBurstSfxPlayed = false;
 
             PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, true);
             PlayerCombat.SetPrevMove(nullptr);
@@ -1363,6 +1396,8 @@ void Combat::TriggerDirectionalBackwardInShield(bool moveLeft, bool moveRight, b
     IsBackward = true;
     P->SetIsAttack(false);
 
+    if (AudioPtr != nullptr) AudioPtr->PlaySfx(SfxId::SWAP_CLOAK, 0.04f);
+
     PlayerCombat.ExecuteMove(DepthSwapStart, DepthSwapEnd, FlipX, Rotation, true);
     PlayerCombat.SetCurrentMove(base.BackWard);
     if (PlayerCombat.ValidateMove())
@@ -1383,50 +1418,3 @@ void Combat::DrawShieldBubble(Color bubbleColor, float shieldRatio) const
     DrawCircleLinesV(center, radius, Fade(bubbleColor, 0.85f));
     DrawCircleLinesV(center, radius - 3.0f, Fade(WHITE, 0.35f));
 }
-
-// ============================================================================
-// NOTAS DE IMPLEMENTACION: SISTEMA DE CADENAS DE COMBO (1 Y 2 ARMAS)
-// ============================================================================
-// 1. Ventanas de encadenamiento (independientes del hitstun del rival):
-//    - normalChainWindow  (0.80f): ventana base tras ejecutar un ataque normal
-//      (Thrust / PP_Normal1 o RotaryCut / PP_Normal2).
-//    - specialChainWindow (1.00f): ventana ampliada a 1 segundo entero tras
-//      detectar o ejecutar un ataque especial (CrimsonOrbit, NeonBurst o
-//      PP_Special1), para facilitar el siguiente eslabon del combo.
-//    - ChainWindowTimer: temporizador activo que descuenta con GetFrameTime()
-//      cada frame; si llega a 0.0f sin encadenar, se cierra la cadena.
-//
-// 2. Estado del combo en Combat (CombatSystem.hpp):
-//    - ComboStep: lleva la etapa actual de la secuencia:
-//        * Paso 1: Normal 1 (Thrust / PP_Normal1)
-//        * Paso 2: Normal 2 (RotaryCut / PP_Normal2)
-//        * Paso 3: Special (1 o 2 segun secuencia direccional en DirBuffer)
-//        * Paso 4: Normal 2 (RotaryCut / PP_Normal2)
-//        * Paso 5: Special (1 o 2 segun secuencia direccional en DirBuffer)
-//        * Paso 6 y 7 (extension de 2 armas): Normal 2 -> Special (final absoluto)
-//    - LastSpecialWeapon: guarda el puntero al arma con la que se ejecuto el
-//      especial previo para comparar si en el Paso 5 se repite arma o se usa
-//      un arma distinta.
-//    - UsedTwoWeaponExtension: evita que la extension extra de 2 armas se
-//      active mas de una vez por combo.
-//    - AttackBufferedInCurrentMove: registra si se pulso el boton de ataque
-//      durante el movimiento en curso para bufar el siguiente movimiento.
-//
-// 3. Flujo con 1 arma vs. 2 armas y cambio de arma:
-//    - Con 1 arma: N1 -> N2 -> Special -> N2 -> Special y finaliza ahi.
-//    - Con 2 armas: si al llegar al Special del Paso 5 el arma activa es
-//      distinta a LastSpecialWeapon (y no se ha usado la extension), habilita
-//      un N2 extra (Paso 6) y un Special final (Paso 7) como final absoluto.
-//      Si repite la misma arma, cierra en el Paso 5.
-//    - OnWeaponSwapped(): limpia el movimiento/hitbox/buffer actual al cambiar
-//      de arma en medio de un combo, pero conserva ComboStep, ChainWindowTimer,
-//      LastSpecialWeapon y UsedTwoWeaponExtension para continuar la cadena.
-//    - ForceNeutralOnHitStun(): resetea todo el estado del combo (paso,
-//      temporizador, arma del ultimo especial y extension) al recibir stun o
-//      forzar neutral.
-//
-// 4. Encadenamientos cruzados en MoveSetData:
-//    - NeonSwordRedMoves y PlasmaPiercerMoves permiten seguimientos tanto dentro
-//      de la misma arma como hacia/desde la otra arma (Normal2 <-> Special)
-//      para que CanChainInto() no bloquee los cambios de arma mid-combo.
-// ============================================================================

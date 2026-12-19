@@ -1,4 +1,5 @@
 #include "enemyAI.hpp"
+#include "AudioManager.hpp"
 #include <cmath>
 #include <cstdlib>
 
@@ -167,6 +168,8 @@ void EnemyAI::ResetMatch(float startX, float startY, Difficulty diff) {
     shieldCapTimer = 0.0f;
     isShielding = false;
     shieldRegenDelay = 0.0f;
+    lastTriggeredSfxMove = nullptr;
+    cpuNeonBurstSfxPlayed = false;
 
     if (IsValidMove(moveSet.Standing)) {
         cpuCombat.SetCurrentMove(moveSet.Standing);
@@ -234,7 +237,7 @@ Move* EnemyAI::GetMoveForAction(AIAction action) const {
 }
 
 void EnemyAI::SelectWeaponByDistance(float distanceToTarget, bool targetInHitStun) {
-   SyncActiveWeaponState();
+    SyncActiveWeaponState();
     if (!hasWeapon) {
         currentWeapon = nullptr;
         return;
@@ -254,10 +257,9 @@ void EnemyAI::SelectWeaponByDistance(float distanceToTarget, bool targetInHitStu
 
             int desiredSlot = (chosen == weapon2Ptr) ? 2 : 1;
             if (desiredSlot != activeWeaponSlot) {
-                // Solo consume 1 espacio si el rival está en hitstun (en medio del combo)
                 if (targetInHitStun) {
                     if (weaponSwapCharges < 1.0f) {
-                        desiredSlot = activeWeaponSlot; // No alcanza para cambiar en combo
+                        desiredSlot = activeWeaponSlot;
                     } else {
                         weaponSwapCharges -= 1.0f;
                         if (weaponSwapCharges < 0.0f) weaponSwapCharges = 0.0f;
@@ -302,10 +304,6 @@ MTreeNode<DecisionKey>* EnemyAI::BuildDecisionTree(Difficulty diff) {
     return BuildMediumTree();
 }
 
-// Subárbol común de encadenamiento:
-// comboStage == 1 (tras Punch):    probabilidad de seguir con Thrust o cortar (IDLE)
-// comboStage == 2 (tras Thrust):   probabilidad de seguir con RotaryCut o cortar (IDLE)
-// comboStage == 3 (tras RotaryCut): probabilidad de rematar con Special1/Special2 o cortar (IDLE)
 MTreeNode<DecisionKey>* EnemyAI::BuildComboChainSubtree(
     MTreeNode<DecisionKey>* fallbackNeutralNode,
     int followUpChance,
@@ -323,7 +321,6 @@ MTreeNode<DecisionKey>* EnemyAI::BuildComboChainSubtree(
 
     const float atkRange = attackRange;
 
-    // 1. Elección entre CrimsonOrbit (50%) y NeonBurst (50%) al rematar
     auto* nodePickSpecial = new MTreeNode<DecisionKey>(DecisionKey(
         [](Vector2, Vector2, bool, int, int) {
             return (std::rand() % 100) < 50;
@@ -332,7 +329,6 @@ MTreeNode<DecisionKey>* EnemyAI::BuildComboChainSubtree(
     nodePickSpecial->append_child(leafSpecial1);
     leafSpecial1->add_right_sibling(leafSpecial2);
 
-    // 2. Tras RotaryCut (stage 3): margen de rango amplio y buena chance de rematar con especial
     auto* nodeRotaryFollowUp = new MTreeNode<DecisionKey>(DecisionKey(
         [atkRange, specialChance](Vector2 pos, Vector2 pPos, bool, int, int) {
             return IsWithinAttackRange(pos, pPos, atkRange * 1.45f) && ((std::rand() % 100) < specialChance);
@@ -341,7 +337,6 @@ MTreeNode<DecisionKey>* EnemyAI::BuildComboChainSubtree(
     nodeRotaryFollowUp->append_child(nodePickSpecial);
     nodePickSpecial->add_right_sibling(leafStopAfterRotary);
 
-    // 3. Tras Thrust (stage 2): ¿encadena a RotaryCut o termina el combo?
     auto* nodeThrustFollowUp = new MTreeNode<DecisionKey>(DecisionKey(
         [atkRange, followUpChance](Vector2 pos, Vector2 pPos, bool, int, int) {
             return IsWithinAttackRange(pos, pPos, atkRange * 1.25f) && ((std::rand() % 100) < followUpChance);
@@ -350,7 +345,6 @@ MTreeNode<DecisionKey>* EnemyAI::BuildComboChainSubtree(
     nodeThrustFollowUp->append_child(leafChainRotary);
     leafChainRotary->add_right_sibling(leafStopAfterThrust);
 
-    // 4. Tras Punch (stage 1): ¿encadena a Thrust o termina el combo?
     int punchToThrustChance = followUpChance / 2;
     auto* nodePunchFollowUp = new MTreeNode<DecisionKey>(DecisionKey(
         [atkRange, punchToThrustChance](Vector2 pos, Vector2 pPos, bool, int, int) {
@@ -360,7 +354,6 @@ MTreeNode<DecisionKey>* EnemyAI::BuildComboChainSubtree(
     nodePunchFollowUp->append_child(leafChainThrust);
     leafChainThrust->add_right_sibling(leafStopAfterPunch);
 
-    // Enrutador por etapa del combo
     auto* nodeStage3 = new MTreeNode<DecisionKey>(DecisionKey(
         [](Vector2, Vector2, bool, int, int stage) { return stage == 3; }
     ));
@@ -390,7 +383,6 @@ MTreeNode<DecisionKey>* EnemyAI::BuildEasyTree() {
 
     const float atkRange = attackRange;
 
-    // Inicio de ataque desde neutro: 40% Puño, 60% Estocada base (Thrust)
     auto* nodeStarterAttack = new MTreeNode<DecisionKey>(DecisionKey(
         [](Vector2, Vector2, bool, int, int) {
             return (std::rand() % 100) < 40;
@@ -399,7 +391,6 @@ MTreeNode<DecisionKey>* EnemyAI::BuildEasyTree() {
     nodeStarterAttack->append_child(leafStartPunch);
     leafStartPunch->add_right_sibling(leafStartThrust);
 
-    // Dentro del rango: 65% inicia cadena, 35% IDLE
     auto* nodeCloseAttackChance = new MTreeNode<DecisionKey>(DecisionKey(
         [](Vector2, Vector2, bool, int, int) {
             return (std::rand() % 100) < 65;
@@ -408,7 +399,6 @@ MTreeNode<DecisionKey>* EnemyAI::BuildEasyTree() {
     nodeCloseAttackChance->append_child(nodeStarterAttack);
     nodeStarterAttack->add_right_sibling(leafIdle);
 
-    // Fuera del rango: APPROACH
     auto* nodeCheckRange = new MTreeNode<DecisionKey>(DecisionKey(
         [atkRange](Vector2 pos, Vector2 pPos, bool, int, int) {
             return IsWithinAttackRange(pos, pPos, atkRange);
@@ -417,7 +407,6 @@ MTreeNode<DecisionKey>* EnemyAI::BuildEasyTree() {
     nodeCheckRange->append_child(nodeCloseAttackChance);
     nodeCloseAttackChance->add_right_sibling(leafApproach);
 
-    // En EASY: baja probabilidad de encadenar (35%) y baja de especial (20%)
     return BuildComboChainSubtree(nodeCheckRange, 35, 20);
 }
 
@@ -431,7 +420,6 @@ MTreeNode<DecisionKey>* EnemyAI::BuildMediumTree() {
 
     const float atkRange = attackRange;
 
-    // Inicio de ataque desde neutro: 30% Puño, 70% Estocada base (Thrust)
     auto* nodeStarterAttack = new MTreeNode<DecisionKey>(DecisionKey(
         [](Vector2, Vector2, bool, int, int) {
             return (std::rand() % 100) < 30;
@@ -440,7 +428,6 @@ MTreeNode<DecisionKey>* EnemyAI::BuildMediumTree() {
     nodeStarterAttack->append_child(leafStartPunch);
     leafStartPunch->add_right_sibling(leafStartThrust);
 
-    // A corta distancia: 40% retrocede para dar aire, 60% inicia ataque
     auto* nodeCloseMix = new MTreeNode<DecisionKey>(DecisionKey(
         [](Vector2, Vector2, bool, int, int) {
             return (std::rand() % 100) < 40;
@@ -449,7 +436,6 @@ MTreeNode<DecisionKey>* EnemyAI::BuildMediumTree() {
     nodeCloseMix->append_child(leafRetreatClose);
     leafRetreatClose->add_right_sibling(nodeStarterAttack);
 
-    // A mayor distancia: APPROACH (45%) - DASH_FORWARD (55%)
     auto* nodeFarMovement = new MTreeNode<DecisionKey>(DecisionKey(
         [](Vector2, Vector2, bool, int, int) {
             return (std::rand() % 100) < 55;
@@ -458,7 +444,6 @@ MTreeNode<DecisionKey>* EnemyAI::BuildMediumTree() {
     nodeFarMovement->append_child(leafDashForward);
     leafDashForward->add_right_sibling(leafApproach);
 
-    // Rango cercano táctico
     auto* nodeCloseRange = new MTreeNode<DecisionKey>(DecisionKey(
         [atkRange](Vector2 pos, Vector2 pPos, bool, int, int) {
             float closeLimit = (atkRange > 150.0f) ? atkRange : 150.0f;
@@ -468,7 +453,6 @@ MTreeNode<DecisionKey>* EnemyAI::BuildMediumTree() {
     nodeCloseRange->append_child(nodeCloseMix);
     nodeCloseMix->add_right_sibling(nodeFarMovement);
 
-    // Retroceso solo si encadenas varios ataques seguidos (atkCount >= 6)
     auto* nodeCheckPressure = new MTreeNode<DecisionKey>(DecisionKey(
         [](Vector2, Vector2, bool, int atkCount, int) {
             return atkCount >= 6;
@@ -477,7 +461,6 @@ MTreeNode<DecisionKey>* EnemyAI::BuildMediumTree() {
     nodeCheckPressure->append_child(leafRetreatPressure);
     leafRetreatPressure->add_right_sibling(nodeCloseRange);
 
-    // En MEDIUM: 65% encadena a RotaryCut, 50% remata con especial
     return BuildComboChainSubtree(nodeCheckPressure, 65, 50);
 }
 
@@ -492,7 +475,6 @@ MTreeNode<DecisionKey>* EnemyAI::BuildHardTree() {
 
     const float atkRange = attackRange;
 
-    // Inicio de ataque desde neutro: 20% Puño rápido, 80% Estocada base (Thrust)
     auto* nodeStarterAttack = new MTreeNode<DecisionKey>(DecisionKey(
         [](Vector2, Vector2, bool, int, int) {
             return (std::rand() % 100) < 20;
@@ -501,7 +483,6 @@ MTreeNode<DecisionKey>* EnemyAI::BuildHardTree() {
     nodeStarterAttack->append_child(leafStartPunch);
     leafStartPunch->add_right_sibling(leafStartThrust);
 
-    // Probabilidad táctica a corta distancia: solo 10% RETREAT, 90% inicia ataque
     auto* nodeTacticalMix = new MTreeNode<DecisionKey>(DecisionKey(
         [](Vector2, Vector2, bool, int, int) {
             return (std::rand() % 100) < 10;
@@ -510,7 +491,6 @@ MTreeNode<DecisionKey>* EnemyAI::BuildHardTree() {
     nodeTacticalMix->append_child(leafRetreat);
     leafRetreat->add_right_sibling(nodeStarterAttack);
 
-    // Persecución: 70% DASH_FORWARD, 30% APPROACH
     auto* nodeFarAggression = new MTreeNode<DecisionKey>(DecisionKey(
         [](Vector2, Vector2, bool, int, int) {
             return (std::rand() % 100) < 70;
@@ -519,7 +499,6 @@ MTreeNode<DecisionKey>* EnemyAI::BuildHardTree() {
     nodeFarAggression->append_child(leafDashForward);
     leafDashForward->add_right_sibling(leafApproach);
 
-    // Rango táctico cercano (<= atkRange)
     auto* nodeCloseRange = new MTreeNode<DecisionKey>(DecisionKey(
         [atkRange](Vector2 pos, Vector2 pPos, bool, int, int) {
             return DistanceBetween(pos, pPos) <= atkRange;
@@ -528,7 +507,6 @@ MTreeNode<DecisionKey>* EnemyAI::BuildHardTree() {
     nodeCloseRange->append_child(nodeTacticalMix);
     nodeTacticalMix->add_right_sibling(nodeFarAggression);
 
-    // Presión por ataques sostenidos del jugador (atkCount >= 5)
     auto* nodeCheckRetreat = new MTreeNode<DecisionKey>(DecisionKey(
         [](Vector2, Vector2, bool, int atkCount, int) {
             return atkCount >= 5;
@@ -537,7 +515,6 @@ MTreeNode<DecisionKey>* EnemyAI::BuildHardTree() {
     nodeCheckRetreat->append_child(leafRetreatGlobal);
     leafRetreatGlobal->add_right_sibling(nodeCloseRange);
 
-    // Bloqueo defensivo solo si el jugador ataca muy cerca y con probabilidad moderada (35%)
     auto* nodeCheckBlock = new MTreeNode<DecisionKey>(DecisionKey(
         [atkRange](Vector2 pos, Vector2 pPos, bool attacking, int, int) {
             return attacking && DistanceBetween(pos, pPos) <= (atkRange * 0.85f) && ((std::rand() % 100) < 35);
@@ -546,7 +523,6 @@ MTreeNode<DecisionKey>* EnemyAI::BuildHardTree() {
     nodeCheckBlock->append_child(leafBlock);
     leafBlock->add_right_sibling(nodeCheckRetreat);
 
-    // En HARD: 80% encadena a RotaryCut, 65% remata con CrimsonOrbit / NeonBurst
     return BuildComboChainSubtree(nodeCheckBlock, 80, 65);
 }
 
@@ -572,7 +548,6 @@ AIAction EnemyAI::EvaluateTree(Vector2 targetPos, bool isTargetAttacking,
         CPUPosition.y + size.y * 0.5f
     };
 
-    // Si tiene al menos una ranura libre y hay pickup activo, evalúa si conviene ir a buscarlo
     if (!HasFullInventory() && hasActivePickup && comboStage == 0) {
         float distToPickup = DistanceBetween(currentPos, activePickupPos);
         float distToPlayer = DistanceBetween(currentPos, targetPos);
@@ -681,7 +656,6 @@ void EnemyAI::Update(Vector2 targetPos, bool isTargetAttacking, int screenWidth,
     hasActivePickup = hasPickupActive;
     activePickupPos = pickupPos;
 
-    // Actualización de tope recortado (15s) y recarga lenta del escudo de 3 segmentos
     if (shieldCapTimer > 0.0f) {
         shieldCapTimer -= dt;
         if (shieldCapTimer < 0.0f) shieldCapTimer = 0.0f;
@@ -695,7 +669,7 @@ void EnemyAI::Update(Vector2 targetPos, bool isTargetAttacking, int screenWidth,
         if (shieldEnergy <= 0.0f) {
             shieldEnergy = 0.0f;
             isShielding = false;
-            hitStunTimer = 3.0f; // Rotura de escudo: stun de 3 segundos
+            hitStunTimer = 3.0f;
             shieldRegenDelay = 2.0f;
         }
     } else if (shieldRegenDelay > 0.0f) {
@@ -747,7 +721,6 @@ void EnemyAI::Update(Vector2 targetPos, bool isTargetAttacking, int screenWidth,
     }
 
     if (hitStunTimer > 0.0f) {
-        // Si está recibiendo un combo y tiene al menos 1/3 de escudo, puede usar el "cambiazo" para escapar detrás
         if (shieldEnergy >= (maxShieldEnergy / 3.0f) && (std::rand() % 100) < 6) {
             TryComboEscapeBehind(targetPos, screenWidth, screenHeight);
         }
@@ -935,6 +908,7 @@ void EnemyAI::Update(Vector2 targetPos, bool isTargetAttacking, int screenWidth,
 
     ExecuteAction(currentAction, targetPos, dt, screenWidth, screenHeight);
 }
+
 void EnemyAI::ClampToScreen(int screenWidth, int screenHeight) {
     if (CPUPosition.x < 0.0f) CPUPosition.x = 0.0f;
     if (CPUPosition.y < 0.0f) CPUPosition.y = 0.0f;
@@ -1183,6 +1157,30 @@ void EnemyAI::RunMove(Move* targetMove, float dx, float dy) {
     if (current != targetMove) {
         cpuCombat.SetCurrentMove(targetMove);
         cpuCombat.ExecuteMove(depthSwapStart, depthSwapEnd, flipX, rotation, true);
+
+        if (audioPtr != nullptr && targetMove != lastTriggeredSfxMove) {
+            lastTriggeredSfxMove = targetMove;
+            const bool isSpear = hasWeapon && currentWeapon != nullptr &&
+                                 ((currentWeapon == &spearWeaponObj) || (currentWeapon->GetWeaponName() == "PlasmaPiercer"));
+            if (targetMove == moveSet.Punch) {
+                audioPtr->PlaySfx(SfxId::PUNCH_HIT, 0.12f);
+            } else if (hasWeapon && currentWeapon != nullptr) {
+                MoveSetWeapons activeSet = currentWeapon->GetMoveSet();
+                if (targetMove == activeSet.Normal1) {
+                    if (isSpear) audioPtr->PlaySfx(SfxId::SPEAR_THRUST_1, 0.05f);
+                    else audioPtr->PlaySwordCutRandom();
+                } else if (targetMove == activeSet.Normal2) {
+                    if (isSpear) audioPtr->PlaySfx(SfxId::SPEAR_SPIN_2, 0.05f);
+                    else audioPtr->PlaySwordCutRandom();
+                } else if (targetMove == activeSet.Special1) {
+                    if (isSpear) audioPtr->PlaySfx(SfxId::SPEAR_SHADOW_MANTLE, 0.03f);
+                    else audioPtr->PlaySfx(SfxId::SWORD_CRIMSON_ORBIT, 0.03f);
+                } else if (targetMove == activeSet.Special2) {
+                    if (isSpear) audioPtr->PlaySfx(SfxId::SPEAR_THROW_FADE, 0.03f);
+                    else audioPtr->PlaySfx(SfxId::SWORD_NEON_BURST_3X, 0.03f);
+                }
+            }
+        }
     }
 
     if (!cpuCombat.ValidateMove()) {
@@ -1217,6 +1215,7 @@ void EnemyAI::RunMove(Move* targetMove, float dx, float dy) {
         attackHitbox.SetActive(false);
         attackHitApplied = false;
         lastSpearThrustPhase = 0;
+        lastTriggeredSfxMove = nullptr;
         cpuCombat.ExecuteMove(depthSwapStart, depthSwapEnd, flipX, rotation, true);
         ResetVisualOffsets();
         if (IsAttackAction(currentAction) && comboStage == 0) {
@@ -1271,6 +1270,8 @@ void EnemyAI::ResetRound(float startX, float startY) {
     shieldCapTimer = 0.0f;
     isShielding = false;
     shieldRegenDelay = 0.0f;
+    lastTriggeredSfxMove = nullptr;
+    cpuNeonBurstSfxPlayed = false;
 
     if (IsValidMove(moveSet.Standing)) {
         cpuCombat.SetCurrentMove(moveSet.Standing);
@@ -1447,7 +1448,6 @@ void EnemyAI::EquipWeapon(PickupType pickedType, float duration) {
     }
     if (incoming == nullptr) return;
 
-    // 1. Si ya tiene esta arma en ranura 1 o 2, refresca su timer y la selecciona
     if (weapon1Ptr == incoming) {
         weapon1Timer = validDuration;
         activeWeaponSlot = 1;
@@ -1461,7 +1461,6 @@ void EnemyAI::EquipWeapon(PickupType pickedType, float duration) {
         return;
     }
 
-    // 2. Si ranura 1 está libre, guarda ahí
     if (weapon1Ptr == nullptr) {
         weapon1Ptr = incoming;
         weapon1Timer = validDuration;
@@ -1470,7 +1469,6 @@ void EnemyAI::EquipWeapon(PickupType pickedType, float duration) {
         return;
     }
 
-    // 3. Si ranura 2 está libre, guarda ahí
     if (weapon2Ptr == nullptr) {
         weapon2Ptr = incoming;
         weapon2Timer = validDuration;
@@ -1479,7 +1477,6 @@ void EnemyAI::EquipWeapon(PickupType pickedType, float duration) {
         return;
     }
 
-    // 4. Si ambas ranuras están ocupadas, reemplaza la ranura no activa (o ranura 1 si está activa)
     if (activeWeaponSlot == 1) {
         weapon2Ptr = incoming;
         weapon2Timer = validDuration;
@@ -1550,6 +1547,8 @@ bool EnemyAI::TryComboEscapeBehind(Vector2 targetPos, int screenWidth, int scree
     CPUPosition.y = targetPos.y - size.y * 0.5f;
     ClampToScreen(screenWidth, screenHeight);
 
+    if (audioPtr != nullptr) audioPtr->PlaySfx(SfxId::SWAP_CLOAK, 0.04f);
+
     flipX = (targetPos.x < CPUPosition.x + size.x * 0.5f);
     hitStunTimer = 0.0f;
     knockbackTimer = 0.0f;
@@ -1560,29 +1559,30 @@ bool EnemyAI::TryComboEscapeBehind(Vector2 targetPos, int screenWidth, int scree
     ResetVisualOffsets();
     return true;
 }
+
 float EnemyAI::GetWeaponSwapCharges() const { return weaponSwapCharges; }
 float EnemyAI::GetMaxWeaponSwapCharges() const { return maxWeaponSwapCharges; }
 
 void EnemyAI::AddSwapChargeFromDamage(float energyGain) {
-        float gain = energyGain * 0.55f * 0.05f;
-        weaponSwapCharges += gain;
-        if (weaponSwapCharges > maxWeaponSwapCharges) weaponSwapCharges = maxWeaponSwapCharges;
-    }
+    float gain = energyGain * 0.55f * 0.05f;
+    weaponSwapCharges += gain;
+    if (weaponSwapCharges > maxWeaponSwapCharges) weaponSwapCharges = maxWeaponSwapCharges;
+}
 
 bool EnemyAI::TrySwapWeaponSlot(bool targetIsInHitStun) {
-        if (!hasWeapon) return false;
-        int nextSlot = (activeWeaponSlot == 1) ? 2 : 1;
-        bool nextValid = (nextSlot == 2)
-            ? (weapon2Ptr != nullptr && weapon2Timer > 0.0f && IsValidMove(weapon2Ptr->GetMoveSet().Normal1))
-            : (weapon1Ptr != nullptr && weapon1Timer > 0.0f && IsValidMove(weapon1Ptr->GetMoveSet().Normal1));
-        if (!nextValid) return false;
+    if (!hasWeapon) return false;
+    int nextSlot = (activeWeaponSlot == 1) ? 2 : 1;
+    bool nextValid = (nextSlot == 2)
+        ? (weapon2Ptr != nullptr && weapon2Timer > 0.0f && IsValidMove(weapon2Ptr->GetMoveSet().Normal1))
+        : (weapon1Ptr != nullptr && weapon1Timer > 0.0f && IsValidMove(weapon1Ptr->GetMoveSet().Normal1));
+    if (!nextValid) return false;
 
-        if (targetIsInHitStun) {
-            if (weaponSwapCharges < 1.0f) return false;
-            weaponSwapCharges -= 1.0f;
-            if (weaponSwapCharges < 0.0f) weaponSwapCharges = 0.0f;
-        }
-        activeWeaponSlot = nextSlot;
-        SyncActiveWeaponState();
-        return true;
+    if (targetIsInHitStun) {
+        if (weaponSwapCharges < 1.0f) return false;
+        weaponSwapCharges -= 1.0f;
+        if (weaponSwapCharges < 0.0f) weaponSwapCharges = 0.0f;
     }
+    activeWeaponSlot = nextSlot;
+    SyncActiveWeaponState();
+    return true;
+}

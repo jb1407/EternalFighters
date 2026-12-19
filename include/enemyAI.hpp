@@ -8,6 +8,8 @@
 #include "WeaponPickup.hpp"
 #include "mtreenode.hpp"
 
+class AudioManager;
+
 using namespace Designar;
 
 enum class Difficulty {
@@ -72,7 +74,6 @@ private:
     float actionDurationTimer = 0.0f;
     float normalComboCooldownTimer = 0.0f;
 
-    // Estado de inventario de dos ranuras, temporizadores y pickup en el campo
     bool hasWeapon = false;
     float weaponTimer = 0.0f;
     float weapon1Timer = 0.0f;
@@ -81,7 +82,6 @@ private:
     bool hasActivePickup = false;
     Vector2 activePickupPos = { 0.0f, 0.0f };
 
-    // Sistema de movimiento y animaciones (fuente única en Weapon*)
     MoveSetData moveSetData;
     MoveSetBase moveSet;
     Weapon swordWeaponObj;
@@ -102,8 +102,6 @@ private:
     float currentKnockbackSpeed = 1450.0f;
     bool lastHitWasPunch = false;
 
-    // Estado del combo encadenable:
-    // 0 = neutro, 1 = tras Punch, 2 = tras Thrust (Normal1), 3 = tras RotaryCut (Normal2)
     int comboStage = 0;
     int lastSpearThrustPhase = 0;
     unsigned int aliveMagic = 0;
@@ -130,6 +128,10 @@ private:
     bool isShielding = false;
     float shieldRegenDelay = 0.0f;
 
+    AudioManager* audioPtr = nullptr;
+    Move* lastTriggeredSfxMove = nullptr;
+    bool cpuNeonBurstSfxPlayed = false;
+
     MTreeNode<DecisionKey>* decisionTreeRoot = nullptr;
 
     void ApplyDifficultyStats(Difficulty diff);
@@ -148,11 +150,12 @@ private:
     void ResetVisualOffsets();
     void RunMove(Move* targetMove, float dx, float dy);
     void FaceTarget(Vector2 targetPos);
-    
 
 public:
     EnemyAI(float startX, float startY, AssetManager& assets, Difficulty diff = Difficulty::MEDIUM);
     ~EnemyAI();
+
+    void SetAudioManager(AudioManager* audio) { audioPtr = audio; }
 
     void ResetMatch(float startX, float startY, Difficulty diff);
     void Update(Vector2 targetPos, bool isTargetAttacking, int screenWidth, int screenHeight,

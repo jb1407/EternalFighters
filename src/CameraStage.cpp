@@ -27,6 +27,10 @@ void StageCameraRig::Init(int viewWidth, int viewHeight, const StageConfig& cfg)
     camera.target = { config.width * 0.5f, config.height * 0.5f };
     camera.rotation = 0.0f;
     camera.zoom = ClampFloat(1.0f, config.minZoom, config.maxZoom);
+    shakeTimer = 0.0f;
+    shakeDuration = 0.0f;
+    shakeIntensity = 0.0f;
+    shakeOffset = { 0.0f, 0.0f };
     initialized = true;
 }
 
@@ -43,7 +47,17 @@ void StageCameraRig::Reset(Vector2 p1Center, Vector2 p2Center)
     float span = std::max(config.maxDistance - config.minDistance, 1.0f);
     float t = ClampFloat((dist - config.minDistance) / span, 0.0f, 1.0f);
     camera.zoom = LerpFloat(config.maxZoom, config.minZoom, t);
+    shakeTimer = 0.0f;
+    shakeOffset = { 0.0f, 0.0f };
     initialized = true;
+}
+
+void StageCameraRig::TriggerShake(float intensity, float duration)
+{
+    if (duration <= 0.0f || intensity <= 0.0f) return;
+    shakeIntensity = std::max(shakeIntensity, intensity);
+    shakeDuration = std::max(shakeDuration, duration);
+    shakeTimer = std::max(shakeTimer, duration);
 }
 
 void StageCameraRig::Update(Vector2 p1Center, Vector2 p2Center, int viewWidth, int viewHeight, float dt, bool freezeZoom)
@@ -55,7 +69,7 @@ void StageCameraRig::Update(Vector2 p1Center, Vector2 p2Center, int viewWidth, i
 
     const float viewW = static_cast<float>(viewWidth);
     const float viewH = static_cast<float>(viewHeight);
-    camera.offset = { viewW * 0.5f, viewH * 0.5f };
+    Vector2 baseOffset{ viewW * 0.5f, viewH * 0.5f };
 
     // 1. Distancia entre oponentes -> zoom dinámico (cerca = mayor zoom, lejos = menor zoom)
     float dx = p2Center.x - p1Center.x;
@@ -105,6 +119,29 @@ void StageCameraRig::Update(Vector2 p1Center, Vector2 p2Center, int viewWidth, i
         camera.target.y = config.height * 0.5f;
     else
         camera.target.y = ClampFloat(camera.target.y, halfVisibleH, config.height - halfVisibleH);
+
+    // 4. Temblor ligero en el offset de cámara
+    if (shakeTimer > 0.0f && dt > 0.0f)
+    {
+        shakeTimer = std::max(0.0f, shakeTimer - dt);
+        float ratio = (shakeDuration > 0.0f) ? (shakeTimer / shakeDuration) : 0.0f;
+        float mag = shakeIntensity * ratio;
+        float rx = static_cast<float>(GetRandomValue(-100, 100)) / 100.0f;
+        float ry = static_cast<float>(GetRandomValue(-100, 100)) / 100.0f;
+        shakeOffset = { rx * mag, ry * mag };
+        if (shakeTimer <= 0.0f)
+        {
+            shakeIntensity = 0.0f;
+            shakeDuration = 0.0f;
+            shakeOffset = { 0.0f, 0.0f };
+        }
+    }
+    else if (shakeTimer <= 0.0f)
+    {
+        shakeOffset = { 0.0f, 0.0f };
+    }
+
+    camera.offset = { baseOffset.x + shakeOffset.x, baseOffset.y + shakeOffset.y };
 }
 
 void StageCameraRig::ClampEntity(Vector2& topLeftPos, Vector2 size) const

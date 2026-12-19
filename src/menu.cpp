@@ -266,8 +266,8 @@ void DibujarMenu(GameScreen currentScreen,
             int fontSize = 92;
             int posY = 220;
 
-            DrawText("ARENA FIGHTER 2D", screenWidth / 2 - MeasureText("ARENA FIGHTER 2D", fontSize) / 2 + 4, posY + 4, fontSize, BLACK);
-            DrawText("ARENA FIGHTER 2D", screenWidth / 2 - MeasureText("ARENA FIGHTER 2D", fontSize) / 2, posY, fontSize, amarilloEspada);
+            DrawText("ETERNAL FIGHTERS", screenWidth / 2 - MeasureText("ETERNALFIGHTERS", fontSize) / 2 + 4, posY + 4, fontSize, BLACK);
+            DrawText("ETERNAL FIGHTERS", screenWidth / 2 - MeasureText("ETERNALFIGHTERS", fontSize) / 2, posY, fontSize, amarilloEspada);
 
             Rectangle btnJugar = {600, 440, 400, 80};
             bool hoverJugar = CheckCollisionPointRec(mousePos, btnJugar);

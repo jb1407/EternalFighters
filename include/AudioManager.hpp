@@ -18,6 +18,25 @@ enum class GameplayMusicMode
     CONTINUOUS = 1   // run_r1_inter -> (post-FIGHT R2) run_r2_to_end con fade-out al salir de victoria
 };
 
+enum class SfxId
+{
+    SWORD_CUT_1 = 0,
+    SWORD_CUT_2,
+    SWORD_CRIMSON_ORBIT,
+    SWORD_NEON_BURST_3X,
+
+    SPEAR_THRUST_1,
+    SPEAR_SPIN_2,
+    SPEAR_SHADOW_MANTLE,
+    SPEAR_THROW_FADE,
+
+    SWAP_CLOAK,
+    ULTIMATE_KOF,
+    PUNCH_HIT,
+
+    COUNT
+};
+
 struct TrackAudioSet
 {
     std::string displayName;
@@ -26,7 +45,6 @@ struct TrackAudioSet
     Music preview{};
     bool hasPreview = false;
 
-    // Carpetas/archivos segmentados
     Music round1{};
     Music round2{};
     Music round3{};
@@ -36,7 +54,6 @@ struct TrackAudioSet
     bool hasRound3 = false;
     bool hasInter = false;
 
-    // Tercera carpeta / pistas corridas
     Music runR1Inter{};
     Music runR2ToEnd{};
     bool hasRunR1Inter = false;
@@ -58,15 +75,22 @@ public:
     void SetGameplayMode(GameplayMusicMode mode) { gameplayMode = mode; }
     GameplayMusicMode GetGameplayMode() const { return gameplayMode; }
 
-    // Menú / Vista previa
+    void SetPaused(bool paused);
+    bool IsPaused() const { return paused; }
+
     void EnterPreviewMode();
     void StopAll(bool fadeOut = false);
 
-    // Eventos de combate
-    void OnMatchCountdownStart(int round);      // Llamar al iniciar conteo de Round 1
-    void OnFightStarted(int round);             // Llamar justo al terminar conteo (aparece FIGHT!)
-    void OnRoundTransitionOrMatchEnd();         // Llamar al entrar a intermedio o pantalla de victoria
-    void OnExitVictoryScreen();                 // Llamar al salir de matchEnded (R o B)
+    void OnMatchCountdownStart(int round);
+    void OnFightStarted(int round);
+    void OnRoundTransitionOrMatchEnd();
+    void OnExitVictoryScreen();
+
+    // SFX sintetizados en memoria
+    void PlaySfx(SfxId id, float pitchJitter = 0.04f);
+    void PlaySwordCutRandom();
+    void SetSfxVolume(float vol);
+    float GetSfxVolume() const { return sfxVolume; }
 
     Texture2D GetStagePreviewTexture() const { return previewStageTex; }
 
@@ -90,14 +114,24 @@ private:
     ActiveChannel activeChannel = ActiveChannel::NONE;
     Music* activeStream = nullptr;
 
+    bool paused = false;
+
     float baseVolume = 0.70f;
     float currentVolume = 0.70f;
     bool fadingOut = false;
     float fadeDuration = 1.6f;
     float fadeTimer = 0.0f;
 
+    float sfxVolume = 0.85f;
+    std::array<Sound, static_cast<size_t>(SfxId::COUNT)> sfxBank{};
+    std::array<bool, static_cast<size_t>(SfxId::COUNT)> sfxLoaded{};
+    int nextSwordCutIndex = 0;
+
     bool audioReady = false;
     Texture2D previewStageTex{};
+
+    void InitProceduralSfx();
+    void UnloadProceduralSfx();
 
     Music LoadOptionalMusic(const std::string& path, bool loop, bool& outOk);
     Music* ResolveStream(int trackIdx, ActiveChannel channel);
