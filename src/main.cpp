@@ -132,7 +132,7 @@ int main()
     const int screenWidth = 1600;
     const int screenHeight = 900;
 
-    InitWindow(screenWidth, screenHeight, "Arena Fighter 2D");
+    InitWindow(screenWidth, screenHeight, "Eternal Fighters");
     SetTargetFPS(60);
 
     AudioManager audioManager;
