@@ -20,5 +20,8 @@ jobs:
           make --version
           clang++ --version
 
+      - name: Install raylib
+        run: brew install raylib
+
       - name: Build with Makefile
         run: make

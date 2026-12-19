@@ -7,9 +7,11 @@ ifeq ($(OS),Windows_NT)
 	DETECTED_OS := Windows
 else
 	UNAME_S := $(shell uname -s)
-	ifneq ((findstringMINGW,(UNAME_S)),)
+	ifneq ($(findstring MINGW,$(UNAME_S)),)
 		DETECTED_OS := Windows
-	else ifneq ((findstringMSYS,(UNAME_S)),)
+	else ifneq ($(findstring MSYS,$(UNAME_S)),)
+		DETECTED_OS := Windows
+	else ifneq ($(findstring CYGWIN,$(UNAME_S)),)
 		DETECTED_OS := Windows
 	else ifeq ($(UNAME_S),Darwin)
 		DETECTED_OS := macOS
@@ -22,18 +24,22 @@ endif
 ifeq ($(DETECTED_OS),Windows)
 	TARGET = game.exe
 	LDFLAGS = -lraylib -lopengl32 -lgdi32 -lwinmm
-else
-	ifeq ($(DETECTED_OS),macOS)
-		TARGET = game
-		# Rutas típicas de Homebrew en Apple Silicon (/opt/homebrew) e Intel (/usr/local)
-		CXXFLAGS += -I/opt/homebrew/include -I/usr/local/include
-		LDFLAGS = -L/opt/homebrew/lib -L/usr/local/lib -lraylib \
-		          -framework OpenGL -framework Cocoa -framework IOKit -framework CoreVideo \
-		          -framework CoreAudio -framework AudioToolbox
+else ifeq ($(DETECTED_OS),macOS)
+	TARGET = game
+	BREW_PREFIX := $(shell brew --prefix 2>/dev/null)
+	ifneq ($(BREW_PREFIX),)
+		CXXFLAGS += -I$(BREW_PREFIX)/include
+		LDFLAGS = -L$(BREW_PREFIX)/lib
 	else
-		TARGET = game
-		LDFLAGS = lib/libraylib.a -lGL -lm -lpthread -ldl -lrt -lX11
+		CXXFLAGS += -I/opt/homebrew/include -I/usr/local/include
+		LDFLAGS = -L/opt/homebrew/lib -L/usr/local/lib
 	endif
+	LDFLAGS += -lraylib \
+	           -framework OpenGL -framework Cocoa -framework IOKit -framework CoreVideo \
+	           -framework CoreAudio -framework AudioToolbox
+else
+	TARGET = game
+	LDFLAGS = lib/libraylib.a -lGL -lm -lpthread -ldl -lrt -lX11
 endif
 
 SRC = src/main.cpp \
@@ -73,4 +79,4 @@ run: all
 clean:
 	find src -name "*.o" -delete
 	find DESIGNAR -name "*.o" -delete
-	rm -f $(TARGET)
+	rm -f $(TARGET) game.exe game
