@@ -1,9 +1,10 @@
 name: macOS Build Test
 
 on:
+  workflow_dispatch:
   push:
     branches:
-      - prueba_mac0s
+      - prueba_macOs
   pull_request:
     branches:
       - main
