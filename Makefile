@@ -18,10 +18,10 @@ endif
 
 # Banderas de enlace según plataforma
 ifeq ($(DETECTED_OS),Windows)
-	TARGET = game.exe
+	TARGET = EternalFighters.exe
 	LDFLAGS = -lraylib -lopengl32 -lgdi32 -lwinmm
 else
-	TARGET = game
+	TARGET = EternalFighters
 	LDFLAGS = lib/libraylib.a -lGL -lm -lpthread -ldl -lrt -lX11
 endif
 
