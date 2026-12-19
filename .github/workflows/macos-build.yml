@@ -1,0 +1,26 @@
+name: macOS Build Check (test)
+
+on:
+  push:
+    branches:
+      - ci/macos-respaldo-250575b
+  workflow_dispatch:
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install raylib via Homebrew
+        run: |
+          brew update
+          brew install raylib
+
+      - name: Compile and link
+        run: |
+          clang++ --version
+          make --version
+          make -n
+          make -j$(sysctl -n hw.ncpu)
